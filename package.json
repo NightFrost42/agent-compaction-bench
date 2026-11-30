@@ -1,0 +1,32 @@
+{
+  "name": "agent-compaction-bench",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Open, model-agnostic, plugin-agnostic benchmark harness for evaluating AI agent context-compaction plugins and algorithms.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "agent-compaction-bench": "./cli.mjs",
+    "acb": "./cli.mjs"
+  },
+  "scripts": {
+    "doctor": "node cli.mjs doctor",
+    "init": "node cli.mjs init",
+    "test": "node --test test/*.test.mjs",
+    "test:full-suite": "node --test test/full-suite-b01-b11.test.mjs",
+    "check": "node scripts/check.mjs",
+    "prepare-datasets": "node cli.mjs prepare"
+  },
+  "keywords": [
+    "ai-agent",
+    "context-compaction",
+    "context-compression",
+    "benchmark",
+    "llm",
+    "evaluation",
+    "prompt-caching"
+  ],
+  "dependencies": {}
+}
