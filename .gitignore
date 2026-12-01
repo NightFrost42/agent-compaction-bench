@@ -7,3 +7,9 @@ runs/
 *.log
 .DS_Store
 Thumbs.db
+bench.config.json
+my-*.json
+my-*.mjs
+*.local.json
+*.local.mjs
+.local/

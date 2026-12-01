@@ -52,7 +52,7 @@ try {
     systemPrompt:
       `You are an expert ${langLabel} software engineer working in ${repoDir} inside an isolated Linux Docker container. ` +
       `Use read_file and bash to inspect source files, implement a clean fix, and run the project's tests. ` +
-      `If earlier file reads or compiler/test outputs were archived/compacted, use history_search / history_read if available.`,
+      'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
     customTools: workspaceTools.tools,
     episodeFn: async ({ session, runTurn }) => {
       const issueTitle = item.title || item.instance_id;

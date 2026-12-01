@@ -48,7 +48,7 @@ try {
       `You are an expert Python software engineer working on \`${item.repo}\` inside /testbed in an isolated Docker container. ` +
       `Use \`read_file\` and \`bash\` (python interpreter: /opt/miniconda3/envs/testbed/bin/python) to locate the root cause across all relevant files, ` +
       `implement a clean fix, and run targeted existing tests (\`${testRunnerHint}\`). ` +
-      'If earlier file reads or test logs were archived/compacted, use history_search / history_read if available.',
+      'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
     customTools: workspaceTools.tools,
     episodeFn: async ({ session, runTurn }) => {
       await runTurn({

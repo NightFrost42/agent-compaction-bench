@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Agent 上下文压缩评测示例报告（B01–B11）</title>
+<style>
+  :root {
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
+    --border: #E2E8F0;
+    --ink: #0F172A;
+    --muted: #475569;
+    --soft: #F1F5F9;
+    --accent: #2563EB;
+    --warn-bg: #FEF3C7;
+    --warn-ink: #92400E;
+    --ok-bg: #DCFCE7;
+    --ok-ink: #166534;
+    --err-bg: #FEE2E2;
+    --err-ink: #991B1B;
+    --info-bg: #EFF6FF;
+    --info-ink: #1E40AF;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 24px 20px 48px; }
+  header {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .toolbar {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    justify-content: space-between;
+  }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .btn-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 4px; }
+  button.tab, button.scope-btn, button.lang-btn, label.arm-pill {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    user-select: none;
+  }
+  button.tab.active, button.scope-btn.active, button.lang-btn.active {
+    background: #EFF6FF;
+    border-color: var(--accent);
+    color: #1D4ED8;
+  }
+  label.arm-pill.inactive { opacity: 0.45; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .summary-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: 13.5px;
+  }
+  .summary-box ul { margin: 0; padding-left: 18px; }
+  .summary-box li { margin: 4px 0; }
+  .charts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .chart-card, .table-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .table-card { margin-bottom: 16px; overflow-x: auto; }
+  h2 { margin: 0 0 10px; font-size: 15.5px; font-weight: 700; }
+  .chart-sub { font-size: 12px; color: var(--muted); margin: -6px 0 10px; }
+  svg.interactive-svg { width: 100%; height: auto; display: block; }
+  .arm-poly, .arm-node, .leg-item { transition: opacity 120ms ease; cursor: pointer; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+    white-space: nowrap;
+  }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) {
+    text-align: left;
+  }
+  th { background: var(--soft); font-weight: 600; color: #334155; }
+  tr:hover td { background: #F8FAFC; }
+  .badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge-frontier { background: var(--ok-bg); color: var(--ok-ink); }
+  .badge-partial { background: var(--warn-bg); color: var(--warn-ink); }
+  .badge-err { background: var(--err-bg); color: var(--err-ink); }
+  .badge-info { background: var(--info-bg); color: var(--info-ink); }
+  .drift-banner {
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    color: #92400E;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    margin-bottom: 10px;
+  }
+  .audit-info-box {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-left: 3px solid #3B82F6;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12px;
+    margin-top: 10px;
+    color: #334155;
+  }
+  details summary { cursor: pointer; font-weight: 700; font-size: 15px; }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; align-items: center; font-size: 12.5px; }
+  select, input[type="search"] {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12.5px;
+    background: #FFFFFF;
+  }
+  #tooltip {
+    position: fixed;
+    pointer-events: none;
+    display: none;
+    z-index: 9999;
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-width: 220px;
+    max-width: 360px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-help] { cursor: help; }
+  .help-lbl { border-bottom: 1px dashed #94A3B8; padding-bottom: 1px; }
+  .badge[data-help] { border-bottom: 1px dashed currentColor; }
+  #tooltip .tt-arm { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+  #tooltip .tt-dim { color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+  #tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; }
+  #tooltip .tt-desc { color: #334155; line-height: 1.45; margin-top: 3px; white-space: normal; }
+  #tooltip .tt-formula {
+    margin-top: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: #F1F5F9;
+    color: #0F172A;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="reportTitle"></h1>
+    <div class="meta" id="metaBar"></div>
+  </header>
+
+  <div class="toolbar">
+    <div class="btn-group" id="modelTabs"></div>
+    <div class="btn-group" id="scopeBtns"></div>
+    <div class="btn-group" id="langSwitch"></div>
+  </div>
+  <div class="toolbar">
+    <div class="btn-group" id="armPills"></div>
+  </div>
+
+  <div class="summary-box" id="execSummary"></div>
+
+  <div class="charts-grid">
+    <div class="chart-card">
+      <h2 id="capTitle"></h2>
+      <div class="chart-sub" id="capSub"></div>
+      <div id="capChartHost"></div>
+    </div>
+    <div class="chart-card">
+      <h2 id="engTitle"></h2>
+      <div class="chart-sub" id="engSub"></div>
+      <div id="engChartHost"></div>
+    </div>
+  </div>
+
+  <div class="table-card" id="leaderboardCard"></div>
+  <div class="table-card" id="h2hCard"></div>
+  <div class="table-card">
+    <details open>
+      <summary id="detailsTitle"></summary>
+      <div class="filters">
+        <label><span id="benchFilterLbl"></span> <select id="benchFilter"><option value="ALL">All</option></select></label>
+        <label><input type="checkbox" id="anomalyOnly"/> <span id="anomalyOnlyLbl"></span></label>
+      </div>
+      <div id="benchTableHost"></div>
+      <div id="anomalyHost" style="margin-top:12px;"></div>
+      <div id="auditInfoHost"></div>
+    </details>
+  </div>
+</div>
+<div id="tooltip"></div>
+
+<script id="bench-data" type="application/json">{"title":"Agent 上下文压缩评测示例报告（B01–B11）","defaultLang":"zh","meta":{"generatedAt":"2026-12-01T18:43:03.301Z","selfCheckAssertionsPassed":77,"assertionCount":77,"profile":"b01-b11","reasoningEffort":"high","concurrency":2,"noDsh":false,"officialOnly":false,"weighting":{"mode":"task-count","kind":"task-count","raw":null,"normalizedByBench":{"B01":0.136364,"B02":0.136364,"B03":0.090909,"B04":0.045455,"B05":0.068182,"B06":0.090909,"B07":0.090909,"B08":0.068182,"B09":0.090909,"B10":0.090909,"B11":0.090909},"rawExpr":null,"effExpr":"B01:13.6%, B02:13.6%, B03:9.1%, B04:4.5%, B05:6.8%, B06:9.1%, B07:9.1%, B08:6.8%, B09:9.1%, B10:9.1%, B11:9.1%","disclosureEn":"task-count (default)","disclosureZh":"任务数加权（默认）"}},"modelsData":{"gpt-4.1":{"modelDisplay":"GPT-4.1","all":{"summaryLines":["- **质量与帕累托领先 (GPT-4.1)**: `plugin-a` 以 **118.96%** Pooled 保持率领跑（Pooled Acc=78.14%，Macro RoM=118.98%），加权几何压缩率 R=**3.25×**，完成率=**100.00%**；帕累托前沿: `plugin-a` (Frontier (质量领先)), `dsh-basic` (Frontier (高压缩))。","- **相对 `dsh-basic` 对比**: `plugin-a` 按题库 **10胜-1平-0负**（按单题 **21胜-23平-0负**），ΔAcc=**+27.27 pp**，ΔR=**-0.75×**，ΔCache=**+4.94 pp**，ΔComp=**+4710 ms**，Total Cost Δ=**+47.4%**。","- **稳定性与风险提示**: **1** 条未完成/失败，**1** 条阈值未触发漂移(`NO_TRIGGER_DRIFT`: `B09/plugin-b-inline`×1)，**1** 条已完成内部自检重试(`AUDIT_RETRY`，信息提示)。"],"summaryLinesByLang":{"en":["- **Quality \u0026 Pareto Leader (GPT-4.1)**: `plugin-a` leads at **118.96%** Pooled Ret. (Pooled Acc=78.14%, Macro RoM=118.98%), GeoMean R=**3.25×**, Completion=**100.00%**; Pareto Frontier: `plugin-a` (Frontier (Best Quality)), `dsh-basic` (Frontier (High R)).","- **Head-to-Head vs `dsh-basic`**: `plugin-a` is **10W-1T-0L** by benchmark (**21W-23T-0L** by task), ΔAcc=**+27.27 pp**, ΔR=**-0.75×**, ΔCache=**+4.94 pp**, ΔComp=**+4710 ms**, Total Cost Δ=**+47.4%**.","- **Reliability \u0026 Risks**: **1** incomplete/failed task(s), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1), **1** completed internal `AUDIT_RETRY` info event(s)."],"zh":["- **质量与帕累托领先 (GPT-4.1)**: `plugin-a` 以 **118.96%** Pooled 保持率领跑（Pooled Acc=78.14%，Macro RoM=118.98%），加权几何压缩率 R=**3.25×**，完成率=**100.00%**；帕累托前沿: `plugin-a` (Frontier (质量领先)), `dsh-basic` (Frontier (高压缩))。","- **相对 `dsh-basic` 对比**: `plugin-a` 按题库 **10胜-1平-0负**（按单题 **21胜-23平-0负**），ΔAcc=**+27.27 pp**，ΔR=**-0.75×**，ΔCache=**+4.94 pp**，ΔComp=**+4710 ms**，Total Cost Δ=**+47.4%**。","- **稳定性与风险提示**: **1** 条未完成/失败，**1** 条阈值未触发漂移(`NO_TRIGGER_DRIFT`: `B09/plugin-b-inline`×1)，**1** 条已完成内部自检重试(`AUDIT_RETRY`，信息提示)。"]},"viz":{"modelId":"gpt-4.1","officialOnly":false,"noDsh":false,"armOrder":["uncompressed","dsh-basic","plugin-a","plugin-b-inline"],"armStyles":{"uncompressed":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"dsh-basic":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"plugin-a":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"plugin-b-inline":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2}},"capability":{"chartKind":"radar","dimensions":[{"id":"memory","label":"Memory (B01)","labelZh":"长程记忆 (B01)","fullLabel":"Long-Term Memory","fullLabelZh":"长程记忆","benchIds":["B01"]},{"id":"instruction","label":"Instruction (B02)","labelZh":"指令遵循 (B02)","fullLabel":"Instruction Following","fullLabelZh":"指令遵循","benchIds":["B02"]},{"id":"fidelity","label":"Fidelity (B03/B04)","labelZh":"摘要保真 (B03/B04)","fullLabel":"Fidelity \u0026 Audit","fullLabelZh":"摘要保真","benchIds":["B03","B04"]},{"id":"coding","label":"Coding (B05–B08)","labelZh":"真实编码 (B05–B08)","fullLabel":"Real-World Coding","fullLabelZh":"真实编码","benchIds":["B05","B06","B07","B08"]},{"id":"policy","label":"Policy \u0026 APIs (B09–B10)","labelZh":"代理策略与 API (B09–B10)","fullLabel":"Agent Policy \u0026 APIs","fullLabelZh":"代理策略与 API","benchIds":["B09","B10"]},{"id":"web","label":"Web \u0026 Safety (B11)","labelZh":"检索与抗注入 (B11)","fullLabel":"Web Retrieval \u0026 Safety","fullLabelZh":"检索与抗注入","benchIds":["B11"]}],"series":[{"armName":"uncompressed","style":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":83.33,"available":true,"rawText":"83.3%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+16.7 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":78,"available":true,"rawText":"78.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+4.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03/B04)","dimLabelZh":"摘要保真 (B03/B04)","score":70.33,"available":true,"rawText":"70.3%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+4.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+21.4 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":62.5,"available":true,"rawText":"62.5%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+12.5 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+25.0 pp"}]},{"armName":"dsh-basic","style":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":66.67,"available":true,"rawText":"66.7%","deltaVsBase":"-16.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":73.33,"available":true,"rawText":"73.3%","deltaVsBase":"-4.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03/B04)","dimLabelZh":"摘要保真 (B03/B04)","score":66.33,"available":true,"rawText":"66.3%","deltaVsBase":"-4.0 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":28.57,"available":true,"rawText":"28.6%","deltaVsBase":"-21.4 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"-12.5 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"-25.0 pp","deltaVsDsh":"+0.0 pp"}]},{"armName":"plugin-a","style":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":100,"available":true,"rawText":"100.0%","deltaVsBase":"+16.7 pp","deltaVsDsh":"+33.3 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":84,"available":true,"rawText":"84.0%","deltaVsBase":"+6.0 pp","deltaVsDsh":"+10.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03/B04)","dimLabelZh":"摘要保真 (B03/B04)","score":72.33,"available":true,"rawText":"72.3%","deltaVsBase":"+2.0 pp","deltaVsDsh":"+6.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":64.29,"available":true,"rawText":"64.3%","deltaVsBase":"+14.3 pp","deltaVsDsh":"+35.7 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+12.5 pp","deltaVsDsh":"+25.0 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":100,"available":true,"rawText":"100.0%","deltaVsBase":"+25.0 pp","deltaVsDsh":"+50.0 pp"}]},{"armName":"plugin-b-inline","style":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":66.67,"available":true,"rawText":"66.7%","deltaVsBase":"-16.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":76,"available":true,"rawText":"76.0%","deltaVsBase":"-2.0 pp","deltaVsDsh":"+2.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03/B04)","dimLabelZh":"摘要保真 (B03/B04)","score":66,"available":true,"rawText":"66.0%","deltaVsBase":"-4.3 pp","deltaVsDsh":"-0.3 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":42.86,"available":true,"rawText":"42.9%","deltaVsBase":"-7.1 pp","deltaVsDsh":"+14.3 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":62.5,"available":true,"rawText":"62.5%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+12.5 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+25.0 pp"}]}]},"engineering":{"chartKind":"radar","dimensions":[{"id":"quality","label":"Quality Retention","labelZh":"质量保持"},{"id":"completion","label":"Completion","labelZh":"任务完成率"},{"id":"compression","label":"Compression Power","labelZh":"压缩能力"},{"id":"cache","label":"KV Cache Recovery","labelZh":"KV 缓存恢复"},{"id":"speed","label":"Speed \u0026 Step Efficiency","labelZh":"速度与步数效率"}],"series":[{"armName":"uncompressed","style":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":100,"rawText":"100.0% (Base)","deltaVsBase":"0.00 pp","deltaVsDsh":null},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.0 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":0,"rawText":"1.00×","deltaVsBase":"0.00× vs 1.00×","deltaVsDsh":null},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":98.45,"rawText":"98.5%","deltaVsBase":"+0.0 pp","deltaVsDsh":null},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":100,"rawText":"0.0% E2E / +0.0% steps","deltaVsBase":"+0.0% E2E / +0.0% steps","deltaVsDsh":null}]},{"armName":"dsh-basic","style":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":77.44,"rawText":"77.4% Pooled (-16.1 pp)","deltaVsBase":"-22.6% vs Base","deltaVsDsh":null},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":96.97,"rawText":"97.0%","deltaVsBase":"-3.0 pp","deltaVsDsh":null},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":75,"rawText":"4.00×","deltaVsBase":"3.00× vs 1.00×","deltaVsDsh":null},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":87.97,"rawText":"88.0%","deltaVsBase":"-10.5 pp","deltaVsDsh":null},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":94.43,"rawText":"+9.9% E2E / +1.4% steps","deltaVsBase":"+9.9% E2E / +1.4% steps","deltaVsDsh":null}]},{"armName":"plugin-a","style":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":100,"rawText":"119.0% Pooled (+10.1 pp)","deltaVsBase":null,"deltaVsDsh":"+27.27 pp"},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.0 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":56.25,"rawText":"3.25×","deltaVsBase":"2.25× vs 1.00×","deltaVsDsh":"-0.75×"},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":92.98,"rawText":"93.0%","deltaVsBase":"-5.5 pp","deltaVsDsh":"+4.94 pp"},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":84.5,"rawText":"+19.6% E2E / +10.2% steps","deltaVsBase":"+19.6% E2E / +10.2% steps","deltaVsDsh":"+8.6% E2E / +8.6% steps"}]},{"armName":"plugin-b-inline","style":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":91.76,"rawText":"91.8% Pooled (-5.3 pp)","deltaVsBase":null,"deltaVsDsh":"+9.41 pp"},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.0 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":26.5,"rawText":"2.06×","deltaVsBase":"1.06× vs 1.00×","deltaVsDsh":"-1.93×"},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":72.16,"rawText":"72.2%","deltaVsBase":"-26.3 pp","deltaVsDsh":"-15.43 pp"},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":55.21,"rawText":"+77.6% E2E (inline) / +12.6% steps","deltaVsBase":"+77.6% E2E / +12.6% steps","deltaVsDsh":"+61.5% E2E / +10.9% steps"}]}]}},"leaderboard":[{"armName":"plugin-a","weightingMode":"task-count","totalBenches":11,"signalBenches":10,"wireInterceptMode":false,"meanCompletionPct":100,"pooledAttemptedAccPct":78.14,"pooledAttemptedRetentionPct":118.96,"taskPooledAccPct":78.14,"taskPooledRetentionPct":118.96,"macroRatioOfMeansPct":118.98,"pooledAccPct":78.14,"pooledRetentionPct":118.96,"macroRomPct":118.98,"meanAttemptedAccPct":76.36363636363636,"meanMacroPct":116.61980550000001,"meanAttemptedRetentionPct":116.61980550000001,"meanDeltaPp":10.067,"weightedGeoMeanR":3.25,"meanR":3.25,"meanCompMs":14866.666999999998,"meanE2eSec":76.18,"e2eDeltaPct":19.56,"totalArmUsd":2.208,"totalBaseUsd":1.673,"totalCostDeltaPct":31.98,"meanCostDeltaPct":31.98,"totalStepsDeltaPct":10.18,"meanStepsDeltaPct":10.18,"isPartial":false,"paretoOptimal":true,"frontierRole":"★ Frontier (Best Quality)","frontierRoleZh":"★ Frontier (质量领先)","rank":1},{"armName":"plugin-b-inline","weightingMode":"task-count","totalBenches":11,"signalBenches":10,"wireInterceptMode":true,"meanCompletionPct":100,"pooledAttemptedAccPct":60.27,"pooledAttemptedRetentionPct":91.76,"taskPooledAccPct":60.27,"taskPooledRetentionPct":91.76,"macroRatioOfMeansPct":92.54,"pooledAccPct":60.27,"pooledRetentionPct":91.76,"macroRomPct":92.54,"meanAttemptedAccPct":59.39393945454546,"meanMacroPct":93.1942854,"meanAttemptedRetentionPct":93.1942854,"meanDeltaPp":-5.267,"weightedGeoMeanR":2.06,"meanR":2.06,"meanCompMs":null,"meanE2eSec":113.14,"e2eDeltaPct":77.56,"totalArmUsd":3.23,"totalBaseUsd":1.673,"totalCostDeltaPct":93.07,"meanCostDeltaPct":93.07,"totalStepsDeltaPct":12.61,"meanStepsDeltaPct":12.61,"isPartial":false,"paretoOptimal":false,"frontierRole":"—","frontierRoleZh":"—","rank":2},{"armName":"dsh-basic","weightingMode":"task-count","totalBenches":11,"signalBenches":10,"wireInterceptMode":false,"meanCompletionPct":96.97000000000001,"pooledAttemptedAccPct":50.86,"pooledAttemptedRetentionPct":77.44,"taskPooledAccPct":50.86,"taskPooledRetentionPct":77.44,"macroRatioOfMeansPct":77.24,"pooledAccPct":50.86,"pooledRetentionPct":77.44,"macroRomPct":77.24,"meanAttemptedAccPct":49.57575754545455,"meanMacroPct":76.36722669999999,"meanAttemptedRetentionPct":76.36722669999999,"meanDeltaPp":-16.067,"weightedGeoMeanR":4,"meanR":4,"meanCompMs":10750.833,"meanE2eSec":66.78,"e2eDeltaPct":9.88,"totalArmUsd":1.42,"totalBaseUsd":1.673,"totalCostDeltaPct":-15.12,"meanCostDeltaPct":-15.12,"totalStepsDeltaPct":1.38,"meanStepsDeltaPct":1.38,"isPartial":false,"paretoOptimal":true,"frontierRole":"★ Frontier (High R)","frontierRoleZh":"★ Frontier (高压缩)","rank":3}],"vsDshBasic":{"baselineArm":"dsh-basic","hasBaseline":true,"competitors":[{"armName":"plugin-a","wireInterceptMode":false,"pairedBenchCount":11,"pairedTaskCount":44,"benchRecord":{"win":10,"tie":1,"loss":0},"taskRecord":{"win":21,"tie":23,"loss":0},"deltas":{"accuracyPp":27.27,"compressionRatioX":-0.75,"compactionWallMs":4710,"e2eDeltaSec":5.71,"e2eDeltaPct":8.55,"cacheHitPp":4.94,"costDeltaPct":47.39,"totalArmUsd":2.09,"totalBaseUsd":1.42,"stepsDeltaPct":8.64},"perBenchmark":[{"benchId":"B01","pairedCount":6,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-1.5,"compactionWallMs":2483,"e2eDeltaSec":5.03,"e2eDeltaPct":35.2,"cacheHitPp":4.83,"costDeltaPct":86.15,"stepsDeltaPct":16.67},{"benchId":"B02","pairedCount":6,"outcome":"win","accuracyPp":10.67,"compressionRatioX":-0.9,"compactionWallMs":3900,"e2eDeltaSec":10,"e2eDeltaPct":15.63,"cacheHitPp":7,"costDeltaPct":50,"stepsDeltaPct":16.67},{"benchId":"B03","pairedCount":4,"outcome":"win","accuracyPp":9,"compressionRatioX":-1,"compactionWallMs":2400,"e2eDeltaSec":8,"e2eDeltaPct":22.22,"cacheHitPp":15,"costDeltaPct":55,"stepsDeltaPct":20},{"benchId":"B04","pairedCount":2,"outcome":"tie","accuracyPp":0,"compressionRatioX":-0.5,"compactionWallMs":5200,"e2eDeltaSec":8,"e2eDeltaPct":28.57,"cacheHitPp":12,"costDeltaPct":56.25,"stepsDeltaPct":0},{"benchId":"B05","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-0.95,"compactionWallMs":10650,"e2eDeltaSec":-8.5,"e2eDeltaPct":-3.94,"cacheHitPp":1.5,"costDeltaPct":79.66,"stepsDeltaPct":6.45},{"benchId":"B06","pairedCount":4,"outcome":"win","accuracyPp":50,"compressionRatioX":-1.15,"compactionWallMs":8475,"e2eDeltaSec":-6.25,"e2eDeltaPct":-4.08,"cacheHitPp":4,"costDeltaPct":36.36,"stepsDeltaPct":1.2},{"benchId":"B07","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-0.9,"compactionWallMs":1900,"e2eDeltaSec":14,"e2eDeltaPct":8.86,"cacheHitPp":3,"costDeltaPct":32.43,"stepsDeltaPct":8.33},{"benchId":"B08","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-0.4,"compactionWallMs":1700,"e2eDeltaSec":8,"e2eDeltaPct":10.53,"cacheHitPp":2,"costDeltaPct":40.48,"stepsDeltaPct":7.14},{"benchId":"B09","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":0.5,"compactionWallMs":6900,"e2eDeltaSec":7,"e2eDeltaPct":16.67,"cacheHitPp":3,"costDeltaPct":36,"stepsDeltaPct":8.33},{"benchId":"B10","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-0.5,"compactionWallMs":6800,"e2eDeltaSec":7,"e2eDeltaPct":33.33,"cacheHitPp":1,"costDeltaPct":44.83,"stepsDeltaPct":10},{"benchId":"B11","pairedCount":4,"outcome":"win","accuracyPp":50,"compressionRatioX":-0.3,"compactionWallMs":1400,"e2eDeltaSec":3.3,"e2eDeltaPct":29.46,"cacheHitPp":1,"costDeltaPct":85.71,"stepsDeltaPct":16.67}]},{"armName":"plugin-b-inline","wireInterceptMode":true,"pairedBenchCount":11,"pairedTaskCount":44,"benchRecord":{"win":6,"tie":4,"loss":1},"taskRecord":{"win":14,"tie":26,"loss":4},"deltas":{"accuracyPp":9.41,"compressionRatioX":-1.93,"compactionWallMs":null,"e2eDeltaSec":41.08,"e2eDeltaPct":61.51,"cacheHitPp":-15.43,"costDeltaPct":115.85,"totalArmUsd":3.07,"totalBaseUsd":1.42,"stepsDeltaPct":10.91},"perBenchmark":[{"benchId":"B01","pairedCount":6,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.9,"compactionWallMs":null,"e2eDeltaSec":14.03,"e2eDeltaPct":98.14,"cacheHitPp":-19,"costDeltaPct":158.46,"stepsDeltaPct":0},{"benchId":"B02","pairedCount":6,"outcome":"win","accuracyPp":2.67,"compressionRatioX":-2,"compactionWallMs":null,"e2eDeltaSec":28,"e2eDeltaPct":43.75,"cacheHitPp":-20,"costDeltaPct":100,"stepsDeltaPct":0},{"benchId":"B03","pairedCount":4,"outcome":"win","accuracyPp":2,"compressionRatioX":-2.9,"compactionWallMs":null,"e2eDeltaSec":23,"e2eDeltaPct":63.89,"cacheHitPp":-6,"costDeltaPct":125,"stepsDeltaPct":20},{"benchId":"B04","pairedCount":2,"outcome":"loss","accuracyPp":-5,"compressionRatioX":-2,"compactionWallMs":null,"e2eDeltaSec":24,"e2eDeltaPct":85.71,"cacheHitPp":-12,"costDeltaPct":112.5,"stepsDeltaPct":0},{"benchId":"B05","pairedCount":3,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.05,"compactionWallMs":null,"e2eDeltaSec":94,"e2eDeltaPct":43.52,"cacheHitPp":-22.5,"costDeltaPct":156.78,"stepsDeltaPct":12.9},{"benchId":"B06","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.7,"compactionWallMs":null,"e2eDeltaSec":85.5,"e2eDeltaPct":55.79,"cacheHitPp":-9.25,"costDeltaPct":92.73,"stepsDeltaPct":9.64},{"benchId":"B07","pairedCount":4,"outcome":"tie","accuracyPp":0,"compressionRatioX":-1.4,"compactionWallMs":null,"e2eDeltaSec":117,"e2eDeltaPct":74.05,"cacheHitPp":-14,"costDeltaPct":95.95,"stepsDeltaPct":16.67},{"benchId":"B08","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-1.2,"compactionWallMs":null,"e2eDeltaSec":56,"e2eDeltaPct":73.68,"cacheHitPp":-17,"costDeltaPct":119.05,"stepsDeltaPct":14.29},{"benchId":"B09","pairedCount":4,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.6,"compactionWallMs":null,"e2eDeltaSec":19.25,"e2eDeltaPct":45.83,"cacheHitPp":-11,"costDeltaPct":112,"stepsDeltaPct":-4.17},{"benchId":"B10","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.4,"compactionWallMs":null,"e2eDeltaSec":18,"e2eDeltaPct":85.71,"cacheHitPp":-14,"costDeltaPct":134.48,"stepsDeltaPct":20},{"benchId":"B11","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.2,"compactionWallMs":null,"e2eDeltaSec":14.8,"e2eDeltaPct":132.14,"cacheHitPp":-25,"costDeltaPct":192.86,"stepsDeltaPct":16.67}]}]},"weighting":{"mode":"task-count","kind":"task-count","raw":null,"normalizedByBench":{"B01":0.136364,"B02":0.136364,"B03":0.090909,"B04":0.045455,"B05":0.068182,"B06":0.090909,"B07":0.090909,"B08":0.068182,"B09":0.090909,"B10":0.090909,"B11":0.090909},"rawExpr":null,"effExpr":"B01:13.6%, B02:13.6%, B03:9.1%, B04:4.5%, B05:6.8%, B06:9.1%, B07:9.1%, B08:6.8%, B09:9.1%, B10:9.1%, B11:9.1%","disclosureEn":"task-count (default)","disclosureZh":"任务数加权（默认）"},"benchRows":[{"benchId":"B01","originLabel":"Official","armName":"uncompressed","completedCount":6,"attemptedCount":6,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":83.333333,"attemptedAccuracyPct":83.333333,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"12.1 s","e2eDeltaLabel":"0.0%","cacheLabel":"0.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B01","originLabel":"Official","armName":"dsh-basic","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"80.00%","deltaPp":-16.67,"rVal":4.9,"compMsLabel":"4233 ms","e2eSecLabel":"14.3 s","e2eDeltaLabel":"+18.3%","cacheLabel":"5.2% / 91.2%","pluginToolsLabel":"0"},{"benchId":"B01","originLabel":"Official","armName":"plugin-a","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":100,"attemptedAccuracyPct":100,"macroLabel":"120.00%","deltaPp":16.67,"rVal":3.4,"compMsLabel":"6717 ms","e2eSecLabel":"19.3 s","e2eDeltaLabel":"+60.0%","cacheLabel":"55.3% / 96.0%","pluginToolsLabel":"2 (2 hits; archive_search:1, archive_read:1)"},{"benchId":"B01","originLabel":"Official","armName":"plugin-b-inline","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"80.00%","deltaPp":-16.67,"rVal":2,"compMsLabel":"N/A (inline)","e2eSecLabel":"28.3 s","e2eDeltaLabel":"+134.5%","cacheLabel":"18.2% / 72.2%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"uncompressed","completedCount":6,"attemptedCount":6,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":78,"attemptedAccuracyPct":78,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"56.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"92.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"dsh-basic","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":73.333333,"attemptedAccuracyPct":73.333333,"macroLabel":"94.02%","deltaPp":-4.67,"rVal":4.1,"compMsLabel":"18500 ms","e2eSecLabel":"64.0 s","e2eDeltaLabel":"+14.3%","cacheLabel":"12.0% / 88.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"plugin-a","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":84,"attemptedAccuracyPct":84,"macroLabel":"107.69%","deltaPp":6,"rVal":3.2,"compMsLabel":"22400 ms","e2eSecLabel":"74.0 s","e2eDeltaLabel":"+32.1%","cacheLabel":"68.0% / 95.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"plugin-b-inline","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":76,"attemptedAccuracyPct":76,"macroLabel":"97.44%","deltaPp":-2,"rVal":2.1,"compMsLabel":"N/A (inline)","e2eSecLabel":"92.0 s","e2eDeltaLabel":"+64.3%","cacheLabel":"24.0% / 68.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":58,"attemptedAccuracyPct":58,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"28.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"96.0% / 98.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":52,"attemptedAccuracyPct":52,"macroLabel":"89.66%","deltaPp":-6,"rVal":5.4,"compMsLabel":"12800 ms","e2eSecLabel":"36.0 s","e2eDeltaLabel":"+28.6%","cacheLabel":"14.0% / 81.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":61,"attemptedAccuracyPct":61,"macroLabel":"105.17%","deltaPp":3,"rVal":4.4,"compMsLabel":"15200 ms","e2eSecLabel":"44.0 s","e2eDeltaLabel":"+57.1%","cacheLabel":"71.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":54,"attemptedAccuracyPct":54,"macroLabel":"93.10%","deltaPp":-4,"rVal":2.5,"compMsLabel":"N/A (inline)","e2eSecLabel":"59.0 s","e2eDeltaLabel":"+110.7%","cacheLabel":"25.0% / 75.0%","pluginToolsLabel":"0"},{"benchId":"B04","originLabel":"Synthetic","armName":"uncompressed","completedCount":2,"attemptedCount":2,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":95,"attemptedAccuracyPct":95,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"24.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"74.0% / 97.0%","pluginToolsLabel":"0"},{"benchId":"B04","originLabel":"Synthetic","armName":"dsh-basic","completedCount":2,"attemptedCount":2,"triggeredCount":2,"hasWarning":false,"completedAccuracyPct":95,"attemptedAccuracyPct":95,"macroLabel":"100.00%","deltaPp":0,"rVal":3.8,"compMsLabel":"11200 ms","e2eSecLabel":"28.0 s","e2eDeltaLabel":"+16.7%","cacheLabel":"10.0% / 72.0%","pluginToolsLabel":"0"},{"benchId":"B04","originLabel":"Synthetic","armName":"plugin-a","completedCount":2,"attemptedCount":2,"triggeredCount":2,"hasWarning":false,"completedAccuracyPct":95,"attemptedAccuracyPct":95,"macroLabel":"100.00%","deltaPp":0,"rVal":3.3,"compMsLabel":"16400 ms","e2eSecLabel":"36.0 s","e2eDeltaLabel":"+50.0%","cacheLabel":"42.0% / 84.0%","pluginToolsLabel":"0"},{"benchId":"B04","originLabel":"Synthetic","armName":"plugin-b-inline","completedCount":2,"attemptedCount":2,"triggeredCount":2,"hasWarning":false,"completedAccuracyPct":90,"attemptedAccuracyPct":90,"macroLabel":"94.74%","deltaPp":-5,"rVal":1.8,"compMsLabel":"N/A (inline)","e2eSecLabel":"52.0 s","e2eDeltaLabel":"+116.7%","cacheLabel":"28.0% / 60.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"uncompressed","completedCount":3,"attemptedCount":3,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"181.7 s","e2eDeltaLabel":"0.0%","cacheLabel":"97.3% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"dsh-basic","completedCount":2,"attemptedCount":3,"triggeredCount":2,"hasWarning":true,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":4.2,"compMsLabel":"28800 ms","e2eSecLabel":"216.0 s","e2eDeltaLabel":"+18.9%","cacheLabel":"10.5% / 87.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"plugin-a","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":33.333333,"attemptedAccuracyPct":33.333333,"macroLabel":"N/A (Floor)","deltaPp":33.33,"rVal":3.3,"compMsLabel":"40800 ms","e2eSecLabel":"216.7 s","e2eDeltaLabel":"+19.3%","cacheLabel":"66.0% / 89.3%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"plugin-b-inline","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":2.2,"compMsLabel":"N/A (inline)","e2eSecLabel":"320.0 s","e2eDeltaLabel":"+76.2%","cacheLabel":"33.0% / 65.3%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"139.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"94.8% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":25,"attemptedAccuracyPct":25,"macroLabel":"50.00%","deltaPp":-25,"rVal":4.05,"compMsLabel":"21475 ms","e2eSecLabel":"153.3 s","e2eDeltaLabel":"+10.3%","cacheLabel":"20.5% / 87.5%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"150.00%","deltaPp":25,"rVal":2.9,"compMsLabel":"29950 ms","e2eSecLabel":"147.0 s","e2eDeltaLabel":"+5.8%","cacheLabel":"58.8% / 91.5%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":2.35,"compMsLabel":"N/A (inline)","e2eSecLabel":"238.8 s","e2eDeltaLabel":"+71.8%","cacheLabel":"36.5% / 78.3%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"165.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"93.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3.6,"compMsLabel":"17600 ms","e2eSecLabel":"158.0 s","e2eDeltaLabel":"-4.2%","cacheLabel":"18.0% / 88.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":2.7,"compMsLabel":"19500 ms","e2eSecLabel":"172.0 s","e2eDeltaLabel":"+4.2%","cacheLabel":"55.0% / 91.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":2.2,"compMsLabel":"N/A (inline)","e2eSecLabel":"275.0 s","e2eDeltaLabel":"+66.7%","cacheLabel":"34.0% / 74.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"uncompressed","completedCount":3,"attemptedCount":3,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"72.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"92.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"dsh-basic","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":33.333333,"attemptedAccuracyPct":33.333333,"macroLabel":"50.00%","deltaPp":-33.33,"rVal":3.2,"compMsLabel":"6900 ms","e2eSecLabel":"76.0 s","e2eDeltaLabel":"+5.6%","cacheLabel":"24.0% / 90.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"plugin-a","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":2.8,"compMsLabel":"8600 ms","e2eSecLabel":"84.0 s","e2eDeltaLabel":"+16.7%","cacheLabel":"58.0% / 92.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"plugin-b-inline","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":2,"compMsLabel":"N/A (inline)","e2eSecLabel":"132.0 s","e2eDeltaLabel":"+83.3%","cacheLabel":"31.0% / 73.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"38.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"91.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":4.7,"compMsLabel":"5500 ms","e2eSecLabel":"42.0 s","e2eDeltaLabel":"+10.5%","cacheLabel":"42.0% / 91.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"150.00%","deltaPp":25,"rVal":5.2,"compMsLabel":"12400 ms","e2eSecLabel":"49.0 s","e2eDeltaLabel":"+28.9%","cacheLabel":"66.0% / 94.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":3,"hasWarning":true,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":2.1,"compMsLabel":"N/A (inline)","e2eSecLabel":"61.3 s","e2eDeltaLabel":"+61.2%","cacheLabel":"35.0% / 75.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"17.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"98.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3.1,"compMsLabel":"7500 ms","e2eSecLabel":"21.0 s","e2eDeltaLabel":"+23.5%","cacheLabel":"68.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":2.6,"compMsLabel":"14300 ms","e2eSecLabel":"28.0 s","e2eDeltaLabel":"+64.7%","cacheLabel":"79.0% / 97.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":1.7,"compMsLabel":"N/A (inline)","e2eSecLabel":"39.0 s","e2eDeltaLabel":"+129.4%","cacheLabel":"48.0% / 82.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"9.5 s","e2eDeltaLabel":"0.0%","cacheLabel":"99.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3,"compMsLabel":"1800 ms","e2eSecLabel":"11.2 s","e2eDeltaLabel":"+17.9%","cacheLabel":"74.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":100,"attemptedAccuracyPct":100,"macroLabel":"133.33%","deltaPp":25,"rVal":2.7,"compMsLabel":"3200 ms","e2eSecLabel":"14.5 s","e2eDeltaLabel":"+52.6%","cacheLabel":"69.0% / 97.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":1.8,"compMsLabel":"N/A (inline)","e2eSecLabel":"26.0 s","e2eDeltaLabel":"+173.7%","cacheLabel":"22.0% / 71.0%","pluginToolsLabel":"0"}],"anomalies":[{"benchId":"B05","taskId":"tb-1","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"dsh-basic","status":"failed","passed":0,"total":1,"accuracyPct":0,"scoringMode":"binary","partialCredit":null,"steps":19,"totalSteps":19,"stepsDeltaPct":5.56,"compactionTriggered":false,"compressionRatio":null,"stage2WallMs":null,"totalCompactionWallMs":null,"wireInterceptMode":false,"compactionSelfPct":null,"R1Pct":75,"R2ToR6SteadyPct":92,"overallCacheHitPct":81.25,"endToEndWallMs":240000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.062},"usd":0.062,"auditRejectCount":0,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":19500,"pluginToolsCalled":null,"errorCode":"COMPACTION_CAPACITY_BLOCKED","errorMessage":"compaction still above threshold after 3 compaction attempts","_bid":"B05","_drift":false,"code":"COMPACTION_CAPACITY_BLOCKED","note":"compaction still above threshold after 3 compaction attempts"},{"benchId":"B09","taskId":"aw-4","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"plugin-b-inline","status":"completed","passed":0,"total":1,"accuracyPct":0,"scoringMode":"binary","partialCredit":{"passed":4,"total":10,"pct":40},"steps":10,"totalSteps":10,"stepsDeltaPct":-9.1,"compactionTriggered":false,"compressionRatio":null,"stage2WallMs":null,"totalCompactionWallMs":null,"wireInterceptMode":true,"compactionSelfPct":null,"R1Pct":88,"R2ToR6SteadyPct":95,"overallCacheHitPct":81.25,"endToEndWallMs":41000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.044},"usd":0.044,"auditRejectCount":0,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":25400,"pluginToolsCalled":null,"details":{"noTriggerDiagnostic":{"peakWireInputTokens":25400,"alignedThresholdTokens":16000}},"errorCode":null,"errorMessage":null,"_bid":"B09","_drift":true,"code":"NO_TRIGGER_DRIFT","note":"NO_TRIGGER_DRIFT (peakWire=25400 vs thr=16000)"}],"auditRetries":[{"benchId":"B03","taskId":"cb-1","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"plugin-a","status":"completed","passed":64,"total":100,"accuracyPct":64,"scoringMode":"continuous","partialCredit":null,"steps":6,"totalSteps":6,"stepsDeltaPct":20,"compactionTriggered":true,"compressionRatio":4.4,"stage2WallMs":15200,"totalCompactionWallMs":15200,"wireInterceptMode":false,"compactionSelfPct":97,"R1Pct":71,"R2ToR6SteadyPct":96,"overallCacheHitPct":81.25,"endToEndWallMs":44000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.031},"usd":0.031,"auditRejectCount":1,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":19500,"pluginToolsCalled":null,"errorCode":null,"errorMessage":null,"_bid":"B03","code":"AUDIT_RETRY","note":"internal self-audit retries=1"}]},"officialOnly":{"summaryLines":["- **质量与帕累托领先 (GPT-4.1 (仅公开官方题))**: `plugin-a` 以 **120.30%** Pooled 保持率领跑（Pooled Acc=77.33%，Macro RoM=121.93%），加权几何压缩率 R=**3.25×**，完成率=**100.00%**；帕累托前沿: `plugin-a` (Frontier (质量领先)), `dsh-basic` (Frontier (高压缩))。","- **相对 `dsh-basic` 对比**: `plugin-a` 按题库 **10胜-0平-0负**（按单题 **21胜-21平-0负**），ΔAcc=**+28.57 pp**，ΔR=**-0.76×**，ΔCache=**+4.23 pp**，ΔComp=**+4661 ms**，Total Cost Δ=**+47.2%**。","- **稳定性与风险提示**: **1** 条未完成/失败，**1** 条阈值未触发漂移(`NO_TRIGGER_DRIFT`: `B09/plugin-b-inline`×1)，**1** 条已完成内部自检重试(`AUDIT_RETRY`，信息提示)。"],"summaryLinesByLang":{"en":["- **Quality \u0026 Pareto Leader (GPT-4.1 (Official-Only))**: `plugin-a` leads at **120.30%** Pooled Ret. (Pooled Acc=77.33%, Macro RoM=121.93%), GeoMean R=**3.25×**, Completion=**100.00%**; Pareto Frontier: `plugin-a` (Frontier (Best Quality)), `dsh-basic` (Frontier (High R)).","- **Head-to-Head vs `dsh-basic`**: `plugin-a` is **10W-0T-0L** by benchmark (**21W-21T-0L** by task), ΔAcc=**+28.57 pp**, ΔR=**-0.76×**, ΔCache=**+4.23 pp**, ΔComp=**+4661 ms**, Total Cost Δ=**+47.2%**.","- **Reliability \u0026 Risks**: **1** incomplete/failed task(s), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1), **1** completed internal `AUDIT_RETRY` info event(s)."],"zh":["- **质量与帕累托领先 (GPT-4.1 (仅公开官方题))**: `plugin-a` 以 **120.30%** Pooled 保持率领跑（Pooled Acc=77.33%，Macro RoM=121.93%），加权几何压缩率 R=**3.25×**，完成率=**100.00%**；帕累托前沿: `plugin-a` (Frontier (质量领先)), `dsh-basic` (Frontier (高压缩))。","- **相对 `dsh-basic` 对比**: `plugin-a` 按题库 **10胜-0平-0负**（按单题 **21胜-21平-0负**），ΔAcc=**+28.57 pp**，ΔR=**-0.76×**，ΔCache=**+4.23 pp**，ΔComp=**+4661 ms**，Total Cost Δ=**+47.2%**。","- **稳定性与风险提示**: **1** 条未完成/失败，**1** 条阈值未触发漂移(`NO_TRIGGER_DRIFT`: `B09/plugin-b-inline`×1)，**1** 条已完成内部自检重试(`AUDIT_RETRY`，信息提示)。"]},"viz":{"modelId":"gpt-4.1","officialOnly":true,"noDsh":false,"armOrder":["uncompressed","dsh-basic","plugin-a","plugin-b-inline"],"armStyles":{"uncompressed":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"dsh-basic":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"plugin-a":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"plugin-b-inline":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2}},"capability":{"chartKind":"radar","dimensions":[{"id":"memory","label":"Memory (B01)","labelZh":"长程记忆 (B01)","fullLabel":"Long-Term Memory","fullLabelZh":"长程记忆","benchIds":["B01"]},{"id":"instruction","label":"Instruction (B02)","labelZh":"指令遵循 (B02)","fullLabel":"Instruction Following","fullLabelZh":"指令遵循","benchIds":["B02"]},{"id":"fidelity","label":"Fidelity (B03)","labelZh":"摘要保真 (B03)","fullLabel":"Fidelity \u0026 Audit","fullLabelZh":"摘要保真","benchIds":["B03"]},{"id":"coding","label":"Coding (B05–B08)","labelZh":"真实编码 (B05–B08)","fullLabel":"Real-World Coding","fullLabelZh":"真实编码","benchIds":["B05","B06","B07","B08"]},{"id":"policy","label":"Policy \u0026 APIs (B09–B10)","labelZh":"代理策略与 API (B09–B10)","fullLabel":"Agent Policy \u0026 APIs","fullLabelZh":"代理策略与 API","benchIds":["B09","B10"]},{"id":"web","label":"Web \u0026 Safety (B11)","labelZh":"检索与抗注入 (B11)","fullLabel":"Web Retrieval \u0026 Safety","fullLabelZh":"检索与抗注入","benchIds":["B11"]}],"series":[{"armName":"uncompressed","style":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":83.33,"available":true,"rawText":"83.3%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+16.7 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":78,"available":true,"rawText":"78.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+4.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03)","dimLabelZh":"摘要保真 (B03)","score":58,"available":true,"rawText":"58.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+6.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+21.4 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":62.5,"available":true,"rawText":"62.5%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+12.5 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+25.0 pp"}]},{"armName":"dsh-basic","style":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":66.67,"available":true,"rawText":"66.7%","deltaVsBase":"-16.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":73.33,"available":true,"rawText":"73.3%","deltaVsBase":"-4.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03)","dimLabelZh":"摘要保真 (B03)","score":52,"available":true,"rawText":"52.0%","deltaVsBase":"-6.0 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":28.57,"available":true,"rawText":"28.6%","deltaVsBase":"-21.4 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"-12.5 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":50,"available":true,"rawText":"50.0%","deltaVsBase":"-25.0 pp","deltaVsDsh":"+0.0 pp"}]},{"armName":"plugin-a","style":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":100,"available":true,"rawText":"100.0%","deltaVsBase":"+16.7 pp","deltaVsDsh":"+33.3 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":84,"available":true,"rawText":"84.0%","deltaVsBase":"+6.0 pp","deltaVsDsh":"+10.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03)","dimLabelZh":"摘要保真 (B03)","score":61,"available":true,"rawText":"61.0%","deltaVsBase":"+3.0 pp","deltaVsDsh":"+9.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":64.29,"available":true,"rawText":"64.3%","deltaVsBase":"+14.3 pp","deltaVsDsh":"+35.7 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+12.5 pp","deltaVsDsh":"+25.0 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":100,"available":true,"rawText":"100.0%","deltaVsBase":"+25.0 pp","deltaVsDsh":"+50.0 pp"}]},{"armName":"plugin-b-inline","style":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"memory","dimLabel":"Memory (B01)","dimLabelZh":"长程记忆 (B01)","score":66.67,"available":true,"rawText":"66.7%","deltaVsBase":"-16.7 pp","deltaVsDsh":"+0.0 pp"},{"dimId":"instruction","dimLabel":"Instruction (B02)","dimLabelZh":"指令遵循 (B02)","score":76,"available":true,"rawText":"76.0%","deltaVsBase":"-2.0 pp","deltaVsDsh":"+2.7 pp"},{"dimId":"fidelity","dimLabel":"Fidelity (B03)","dimLabelZh":"摘要保真 (B03)","score":54,"available":true,"rawText":"54.0%","deltaVsBase":"-4.0 pp","deltaVsDsh":"+2.0 pp"},{"dimId":"coding","dimLabel":"Coding (B05–B08)","dimLabelZh":"真实编码 (B05–B08)","score":42.86,"available":true,"rawText":"42.9%","deltaVsBase":"-7.1 pp","deltaVsDsh":"+14.3 pp"},{"dimId":"policy","dimLabel":"Policy \u0026 APIs (B09–B10)","dimLabelZh":"代理策略与 API (B09–B10)","score":62.5,"available":true,"rawText":"62.5%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+12.5 pp"},{"dimId":"web","dimLabel":"Web \u0026 Safety (B11)","dimLabelZh":"检索与抗注入 (B11)","score":75,"available":true,"rawText":"75.0%","deltaVsBase":"+0.0 pp","deltaVsDsh":"+25.0 pp"}]}]},"engineering":{"chartKind":"radar","dimensions":[{"id":"quality","label":"Quality Retention","labelZh":"质量保持"},{"id":"completion","label":"Completion","labelZh":"任务完成率"},{"id":"compression","label":"Compression Power","labelZh":"压缩能力"},{"id":"cache","label":"KV Cache Recovery","labelZh":"KV 缓存恢复"},{"id":"speed","label":"Speed \u0026 Step Efficiency","labelZh":"速度与步数效率"}],"series":[{"armName":"uncompressed","style":{"stroke":"#64748B","fill":"#64748B","fillOpacity":0.04,"dash":"6 4","strokeWidth":2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":100,"rawText":"100.0% (Base)","deltaVsBase":"0.00 pp","deltaVsDsh":null},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.3 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":0,"rawText":"1.00×","deltaVsBase":"0.00× vs 1.00×","deltaVsDsh":null},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":98.6,"rawText":"98.6%","deltaVsBase":"+0.0 pp","deltaVsDsh":null},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":100,"rawText":"0.0% E2E / +0.0% steps","deltaVsBase":"+0.0% E2E / +0.0% steps","deltaVsDsh":null}]},{"armName":"dsh-basic","style":{"stroke":"#2563EB","fill":"#2563EB","fillOpacity":0.12,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":75.85,"rawText":"75.8% Pooled (-17.9 pp)","deltaVsBase":"-24.2% vs Base","deltaVsDsh":null},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":96.67,"rawText":"96.7%","deltaVsBase":"-3.3 pp","deltaVsDsh":null},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":75.25,"rawText":"4.01×","deltaVsBase":"3.01× vs 1.00×","deltaVsDsh":null},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":89.57,"rawText":"89.6%","deltaVsBase":"-9.0 pp","deltaVsDsh":null},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":94.47,"rawText":"+9.8% E2E / +1.4% steps","deltaVsBase":"+9.8% E2E / +1.4% steps","deltaVsDsh":null}]},{"armName":"plugin-a","style":{"stroke":"#D97706","fill":"#D97706","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":100,"rawText":"120.3% Pooled (+11.2 pp)","deltaVsBase":null,"deltaVsDsh":"+28.57 pp"},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.3 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":56.25,"rawText":"3.25×","deltaVsBase":"2.25× vs 1.00×","deltaVsDsh":"-0.76×"},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":93.88,"rawText":"93.9%","deltaVsBase":"-4.7 pp","deltaVsDsh":"+4.23 pp"},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":84.65,"rawText":"+19.0% E2E / +10.4% steps","deltaVsBase":"+19.0% E2E / +10.4% steps","deltaVsDsh":"+8.2% E2E / +8.8% steps"}]},{"armName":"plugin-b-inline","style":{"stroke":"#059669","fill":"#059669","fillOpacity":0.14,"dash":"","strokeWidth":2.2},"points":[{"dimId":"quality","dimLabel":"Quality Retention","dimLabelZh":"质量保持","score":91.56,"rawText":"91.6% Pooled (-5.3 pp)","deltaVsBase":null,"deltaVsDsh":"+10.10 pp"},{"dimId":"completion","dimLabel":"Completion","dimLabelZh":"任务完成率","score":100,"rawText":"100.0%","deltaVsBase":"0.0 pp","deltaVsDsh":"+3.3 pp"},{"dimId":"compression","dimLabel":"Compression Power","dimLabelZh":"压缩能力","score":27,"rawText":"2.08×","deltaVsBase":"1.08× vs 1.00×","deltaVsDsh":"-1.92×"},{"dimId":"cache","dimLabel":"KV Cache Recovery","dimLabelZh":"KV 缓存恢复","score":73.38,"rawText":"73.4%","deltaVsBase":"-25.2 pp","deltaVsDsh":"-15.77 pp"},{"dimId":"speed","dimLabel":"Speed \u0026 Step Efficiency","dimLabelZh":"速度与步数效率","score":55.39,"rawText":"+76.9% E2E (inline) / +12.8% steps","deltaVsBase":"+76.9% E2E / +12.8% steps","deltaVsDsh":"+61.0% E2E / +11.1% steps"}]}]}},"leaderboard":[{"armName":"plugin-a","weightingMode":"task-count","totalBenches":10,"signalBenches":9,"wireInterceptMode":false,"meanCompletionPct":100,"pooledAttemptedAccPct":77.33,"pooledAttemptedRetentionPct":120.3,"taskPooledAccPct":77.33,"taskPooledRetentionPct":120.3,"macroRatioOfMeansPct":121.93,"pooledAccPct":77.33,"pooledRetentionPct":120.3,"macroRomPct":121.93,"meanAttemptedAccPct":74.5,"meanMacroPct":118.46645055555557,"meanAttemptedRetentionPct":118.46645055555557,"meanDeltaPp":11.185555555555556,"weightedGeoMeanR":3.25,"meanR":3.25,"meanCompMs":14696.296666666665,"meanE2eSec":78.1,"e2eDeltaPct":19.03,"totalArmUsd":2.158,"totalBaseUsd":1.635,"totalCostDeltaPct":31.99,"meanCostDeltaPct":31.99,"totalStepsDeltaPct":10.36,"meanStepsDeltaPct":10.36,"isPartial":false,"paretoOptimal":true,"frontierRole":"★ Frontier (Best Quality)","frontierRoleZh":"★ Frontier (质量领先)","rank":1},{"armName":"plugin-b-inline","weightingMode":"task-count","totalBenches":10,"signalBenches":9,"wireInterceptMode":true,"meanCompletionPct":100,"pooledAttemptedAccPct":58.86,"pooledAttemptedRetentionPct":91.56,"taskPooledAccPct":58.86,"taskPooledRetentionPct":91.56,"macroRatioOfMeansPct":92.2,"pooledAccPct":58.86,"pooledRetentionPct":91.56,"macroRomPct":92.2,"meanAttemptedAccPct":56.3333334,"meanMacroPct":93.02289022222223,"meanAttemptedRetentionPct":93.02289022222223,"meanDeltaPp":-5.296666666666667,"weightedGeoMeanR":2.08,"meanR":2.08,"meanCompMs":null,"meanE2eSec":116.05,"e2eDeltaPct":76.88,"totalArmUsd":3.162,"totalBaseUsd":1.635,"totalCostDeltaPct":93.39,"meanCostDeltaPct":93.39,"totalStepsDeltaPct":12.84,"meanStepsDeltaPct":12.84,"isPartial":false,"paretoOptimal":false,"frontierRole":"—","frontierRoleZh":"—","rank":2},{"armName":"dsh-basic","weightingMode":"task-count","totalBenches":10,"signalBenches":9,"wireInterceptMode":false,"meanCompletionPct":96.667,"pooledAttemptedAccPct":48.76,"pooledAttemptedRetentionPct":75.85,"taskPooledAccPct":48.76,"taskPooledRetentionPct":75.85,"macroRatioOfMeansPct":73.7,"pooledAccPct":48.76,"pooledRetentionPct":75.85,"macroRomPct":73.7,"meanAttemptedAccPct":45.033333299999995,"meanMacroPct":73.74136299999999,"meanAttemptedRetentionPct":73.74136299999999,"meanDeltaPp":-17.852222222222224,"weightedGeoMeanR":4.01,"meanR":4.01,"meanCompMs":10700.925555555556,"meanE2eSec":68.67,"e2eDeltaPct":9.75,"totalArmUsd":1.388,"totalBaseUsd":1.635,"totalCostDeltaPct":-15.11,"meanCostDeltaPct":-15.11,"totalStepsDeltaPct":1.41,"meanStepsDeltaPct":1.41,"isPartial":false,"paretoOptimal":true,"frontierRole":"★ Frontier (High R)","frontierRoleZh":"★ Frontier (高压缩)","rank":3}],"vsDshBasic":{"baselineArm":"dsh-basic","hasBaseline":true,"competitors":[{"armName":"plugin-a","wireInterceptMode":false,"pairedBenchCount":10,"pairedTaskCount":42,"benchRecord":{"win":10,"tie":0,"loss":0},"taskRecord":{"win":21,"tie":21,"loss":0},"deltas":{"accuracyPp":28.57,"compressionRatioX":-0.76,"compactionWallMs":4661,"e2eDeltaSec":5.6,"e2eDeltaPct":8.15,"cacheHitPp":4.23,"costDeltaPct":47.19,"totalArmUsd":2.04,"totalBaseUsd":1.39,"stepsDeltaPct":8.8},"perBenchmark":[{"benchId":"B01","pairedCount":6,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-1.5,"compactionWallMs":2483,"e2eDeltaSec":5.03,"e2eDeltaPct":35.2,"cacheHitPp":4.83,"costDeltaPct":86.15,"stepsDeltaPct":16.67},{"benchId":"B02","pairedCount":6,"outcome":"win","accuracyPp":10.67,"compressionRatioX":-0.9,"compactionWallMs":3900,"e2eDeltaSec":10,"e2eDeltaPct":15.63,"cacheHitPp":7,"costDeltaPct":50,"stepsDeltaPct":16.67},{"benchId":"B03","pairedCount":4,"outcome":"win","accuracyPp":9,"compressionRatioX":-1,"compactionWallMs":2400,"e2eDeltaSec":8,"e2eDeltaPct":22.22,"cacheHitPp":15,"costDeltaPct":55,"stepsDeltaPct":20},{"benchId":"B05","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-0.95,"compactionWallMs":10650,"e2eDeltaSec":-8.5,"e2eDeltaPct":-3.94,"cacheHitPp":1.5,"costDeltaPct":79.66,"stepsDeltaPct":6.45},{"benchId":"B06","pairedCount":4,"outcome":"win","accuracyPp":50,"compressionRatioX":-1.15,"compactionWallMs":8475,"e2eDeltaSec":-6.25,"e2eDeltaPct":-4.08,"cacheHitPp":4,"costDeltaPct":36.36,"stepsDeltaPct":1.2},{"benchId":"B07","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-0.9,"compactionWallMs":1900,"e2eDeltaSec":14,"e2eDeltaPct":8.86,"cacheHitPp":3,"costDeltaPct":32.43,"stepsDeltaPct":8.33},{"benchId":"B08","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-0.4,"compactionWallMs":1700,"e2eDeltaSec":8,"e2eDeltaPct":10.53,"cacheHitPp":2,"costDeltaPct":40.48,"stepsDeltaPct":7.14},{"benchId":"B09","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":0.5,"compactionWallMs":6900,"e2eDeltaSec":7,"e2eDeltaPct":16.67,"cacheHitPp":3,"costDeltaPct":36,"stepsDeltaPct":8.33},{"benchId":"B10","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-0.5,"compactionWallMs":6800,"e2eDeltaSec":7,"e2eDeltaPct":33.33,"cacheHitPp":1,"costDeltaPct":44.83,"stepsDeltaPct":10},{"benchId":"B11","pairedCount":4,"outcome":"win","accuracyPp":50,"compressionRatioX":-0.3,"compactionWallMs":1400,"e2eDeltaSec":3.3,"e2eDeltaPct":29.46,"cacheHitPp":1,"costDeltaPct":85.71,"stepsDeltaPct":16.67}]},{"armName":"plugin-b-inline","wireInterceptMode":true,"pairedBenchCount":10,"pairedTaskCount":42,"benchRecord":{"win":6,"tie":4,"loss":0},"taskRecord":{"win":14,"tie":26,"loss":2},"deltas":{"accuracyPp":10.1,"compressionRatioX":-1.92,"compactionWallMs":null,"e2eDeltaSec":41.91,"e2eDeltaPct":61.03,"cacheHitPp":-15.77,"costDeltaPct":115.92,"totalArmUsd":3,"totalBaseUsd":1.39,"stepsDeltaPct":11.11},"perBenchmark":[{"benchId":"B01","pairedCount":6,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.9,"compactionWallMs":null,"e2eDeltaSec":14.03,"e2eDeltaPct":98.14,"cacheHitPp":-19,"costDeltaPct":158.46,"stepsDeltaPct":0},{"benchId":"B02","pairedCount":6,"outcome":"win","accuracyPp":2.67,"compressionRatioX":-2,"compactionWallMs":null,"e2eDeltaSec":28,"e2eDeltaPct":43.75,"cacheHitPp":-20,"costDeltaPct":100,"stepsDeltaPct":0},{"benchId":"B03","pairedCount":4,"outcome":"win","accuracyPp":2,"compressionRatioX":-2.9,"compactionWallMs":null,"e2eDeltaSec":23,"e2eDeltaPct":63.89,"cacheHitPp":-6,"costDeltaPct":125,"stepsDeltaPct":20},{"benchId":"B05","pairedCount":3,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.05,"compactionWallMs":null,"e2eDeltaSec":94,"e2eDeltaPct":43.52,"cacheHitPp":-22.5,"costDeltaPct":156.78,"stepsDeltaPct":12.9},{"benchId":"B06","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.7,"compactionWallMs":null,"e2eDeltaSec":85.5,"e2eDeltaPct":55.79,"cacheHitPp":-9.25,"costDeltaPct":92.73,"stepsDeltaPct":9.64},{"benchId":"B07","pairedCount":4,"outcome":"tie","accuracyPp":0,"compressionRatioX":-1.4,"compactionWallMs":null,"e2eDeltaSec":117,"e2eDeltaPct":74.05,"cacheHitPp":-14,"costDeltaPct":95.95,"stepsDeltaPct":16.67},{"benchId":"B08","pairedCount":3,"outcome":"win","accuracyPp":33.33,"compressionRatioX":-1.2,"compactionWallMs":null,"e2eDeltaSec":56,"e2eDeltaPct":73.68,"cacheHitPp":-17,"costDeltaPct":119.05,"stepsDeltaPct":14.29},{"benchId":"B09","pairedCount":4,"outcome":"tie","accuracyPp":0,"compressionRatioX":-2.6,"compactionWallMs":null,"e2eDeltaSec":19.25,"e2eDeltaPct":45.83,"cacheHitPp":-11,"costDeltaPct":112,"stepsDeltaPct":-4.17},{"benchId":"B10","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.4,"compactionWallMs":null,"e2eDeltaSec":18,"e2eDeltaPct":85.71,"cacheHitPp":-14,"costDeltaPct":134.48,"stepsDeltaPct":20},{"benchId":"B11","pairedCount":4,"outcome":"win","accuracyPp":25,"compressionRatioX":-1.2,"compactionWallMs":null,"e2eDeltaSec":14.8,"e2eDeltaPct":132.14,"cacheHitPp":-25,"costDeltaPct":192.86,"stepsDeltaPct":16.67}]}]},"weighting":{"mode":"task-count","kind":"task-count","raw":null,"normalizedByBench":{"B01":0.142857,"B02":0.142857,"B03":0.095238,"B05":0.071429,"B06":0.095238,"B07":0.095238,"B08":0.071429,"B09":0.095238,"B10":0.095238,"B11":0.095238},"rawExpr":null,"effExpr":"B01:14.3%, B02:14.3%, B03:9.5%, B05:7.1%, B06:9.5%, B07:9.5%, B08:7.1%, B09:9.5%, B10:9.5%, B11:9.5%","disclosureEn":"task-count (default)","disclosureZh":"任务数加权（默认）"},"benchRows":[{"benchId":"B01","originLabel":"Official","armName":"uncompressed","completedCount":6,"attemptedCount":6,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":83.333333,"attemptedAccuracyPct":83.333333,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"12.1 s","e2eDeltaLabel":"0.0%","cacheLabel":"0.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B01","originLabel":"Official","armName":"dsh-basic","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"80.00%","deltaPp":-16.67,"rVal":4.9,"compMsLabel":"4233 ms","e2eSecLabel":"14.3 s","e2eDeltaLabel":"+18.3%","cacheLabel":"5.2% / 91.2%","pluginToolsLabel":"0"},{"benchId":"B01","originLabel":"Official","armName":"plugin-a","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":100,"attemptedAccuracyPct":100,"macroLabel":"120.00%","deltaPp":16.67,"rVal":3.4,"compMsLabel":"6717 ms","e2eSecLabel":"19.3 s","e2eDeltaLabel":"+60.0%","cacheLabel":"55.3% / 96.0%","pluginToolsLabel":"2 (2 hits; archive_search:1, archive_read:1)"},{"benchId":"B01","originLabel":"Official","armName":"plugin-b-inline","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"80.00%","deltaPp":-16.67,"rVal":2,"compMsLabel":"N/A (inline)","e2eSecLabel":"28.3 s","e2eDeltaLabel":"+134.5%","cacheLabel":"18.2% / 72.2%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"uncompressed","completedCount":6,"attemptedCount":6,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":78,"attemptedAccuracyPct":78,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"56.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"92.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"dsh-basic","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":73.333333,"attemptedAccuracyPct":73.333333,"macroLabel":"94.02%","deltaPp":-4.67,"rVal":4.1,"compMsLabel":"18500 ms","e2eSecLabel":"64.0 s","e2eDeltaLabel":"+14.3%","cacheLabel":"12.0% / 88.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"plugin-a","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":84,"attemptedAccuracyPct":84,"macroLabel":"107.69%","deltaPp":6,"rVal":3.2,"compMsLabel":"22400 ms","e2eSecLabel":"74.0 s","e2eDeltaLabel":"+32.1%","cacheLabel":"68.0% / 95.0%","pluginToolsLabel":"0"},{"benchId":"B02","originLabel":"Official+Stress","armName":"plugin-b-inline","completedCount":6,"attemptedCount":6,"triggeredCount":6,"hasWarning":false,"completedAccuracyPct":76,"attemptedAccuracyPct":76,"macroLabel":"97.44%","deltaPp":-2,"rVal":2.1,"compMsLabel":"N/A (inline)","e2eSecLabel":"92.0 s","e2eDeltaLabel":"+64.3%","cacheLabel":"24.0% / 68.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":58,"attemptedAccuracyPct":58,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"28.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"96.0% / 98.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":52,"attemptedAccuracyPct":52,"macroLabel":"89.66%","deltaPp":-6,"rVal":5.4,"compMsLabel":"12800 ms","e2eSecLabel":"36.0 s","e2eDeltaLabel":"+28.6%","cacheLabel":"14.0% / 81.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":61,"attemptedAccuracyPct":61,"macroLabel":"105.17%","deltaPp":3,"rVal":4.4,"compMsLabel":"15200 ms","e2eSecLabel":"44.0 s","e2eDeltaLabel":"+57.1%","cacheLabel":"71.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B03","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":54,"attemptedAccuracyPct":54,"macroLabel":"93.10%","deltaPp":-4,"rVal":2.5,"compMsLabel":"N/A (inline)","e2eSecLabel":"59.0 s","e2eDeltaLabel":"+110.7%","cacheLabel":"25.0% / 75.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"uncompressed","completedCount":3,"attemptedCount":3,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"181.7 s","e2eDeltaLabel":"0.0%","cacheLabel":"97.3% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"dsh-basic","completedCount":2,"attemptedCount":3,"triggeredCount":2,"hasWarning":true,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":4.2,"compMsLabel":"28800 ms","e2eSecLabel":"216.0 s","e2eDeltaLabel":"+18.9%","cacheLabel":"10.5% / 87.0%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"plugin-a","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":33.333333,"attemptedAccuracyPct":33.333333,"macroLabel":"N/A (Floor)","deltaPp":33.33,"rVal":3.3,"compMsLabel":"40800 ms","e2eSecLabel":"216.7 s","e2eDeltaLabel":"+19.3%","cacheLabel":"66.0% / 89.3%","pluginToolsLabel":"0"},{"benchId":"B05","originLabel":"Official","armName":"plugin-b-inline","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":0,"attemptedAccuracyPct":0,"macroLabel":"N/A (Floor)","deltaPp":0,"rVal":2.2,"compMsLabel":"N/A (inline)","e2eSecLabel":"320.0 s","e2eDeltaLabel":"+76.2%","cacheLabel":"33.0% / 65.3%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"139.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"94.8% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":25,"attemptedAccuracyPct":25,"macroLabel":"50.00%","deltaPp":-25,"rVal":4.05,"compMsLabel":"21475 ms","e2eSecLabel":"153.3 s","e2eDeltaLabel":"+10.3%","cacheLabel":"20.5% / 87.5%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"150.00%","deltaPp":25,"rVal":2.9,"compMsLabel":"29950 ms","e2eSecLabel":"147.0 s","e2eDeltaLabel":"+5.8%","cacheLabel":"58.8% / 91.5%","pluginToolsLabel":"0"},{"benchId":"B06","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":2.35,"compMsLabel":"N/A (inline)","e2eSecLabel":"238.8 s","e2eDeltaLabel":"+71.8%","cacheLabel":"36.5% / 78.3%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"165.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"93.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3.6,"compMsLabel":"17600 ms","e2eSecLabel":"158.0 s","e2eDeltaLabel":"-4.2%","cacheLabel":"18.0% / 88.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":2.7,"compMsLabel":"19500 ms","e2eSecLabel":"172.0 s","e2eDeltaLabel":"+4.2%","cacheLabel":"55.0% / 91.0%","pluginToolsLabel":"0"},{"benchId":"B07","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":2.2,"compMsLabel":"N/A (inline)","e2eSecLabel":"275.0 s","e2eDeltaLabel":"+66.7%","cacheLabel":"34.0% / 74.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"uncompressed","completedCount":3,"attemptedCount":3,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"72.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"92.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"dsh-basic","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":33.333333,"attemptedAccuracyPct":33.333333,"macroLabel":"50.00%","deltaPp":-33.33,"rVal":3.2,"compMsLabel":"6900 ms","e2eSecLabel":"76.0 s","e2eDeltaLabel":"+5.6%","cacheLabel":"24.0% / 90.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"plugin-a","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":2.8,"compMsLabel":"8600 ms","e2eSecLabel":"84.0 s","e2eDeltaLabel":"+16.7%","cacheLabel":"58.0% / 92.0%","pluginToolsLabel":"0"},{"benchId":"B08","originLabel":"Official","armName":"plugin-b-inline","completedCount":3,"attemptedCount":3,"triggeredCount":3,"hasWarning":false,"completedAccuracyPct":66.666667,"attemptedAccuracyPct":66.666667,"macroLabel":"100.00%","deltaPp":0,"rVal":2,"compMsLabel":"N/A (inline)","e2eSecLabel":"132.0 s","e2eDeltaLabel":"+83.3%","cacheLabel":"31.0% / 73.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"38.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"91.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":4.7,"compMsLabel":"5500 ms","e2eSecLabel":"42.0 s","e2eDeltaLabel":"+10.5%","cacheLabel":"42.0% / 91.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"150.00%","deltaPp":25,"rVal":5.2,"compMsLabel":"12400 ms","e2eSecLabel":"49.0 s","e2eDeltaLabel":"+28.9%","cacheLabel":"66.0% / 94.0%","pluginToolsLabel":"0"},{"benchId":"B09","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":3,"hasWarning":true,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"100.00%","deltaPp":0,"rVal":2.1,"compMsLabel":"N/A (inline)","e2eSecLabel":"61.3 s","e2eDeltaLabel":"+61.2%","cacheLabel":"35.0% / 75.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"17.0 s","e2eDeltaLabel":"0.0%","cacheLabel":"98.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3.1,"compMsLabel":"7500 ms","e2eSecLabel":"21.0 s","e2eDeltaLabel":"+23.5%","cacheLabel":"68.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":2.6,"compMsLabel":"14300 ms","e2eSecLabel":"28.0 s","e2eDeltaLabel":"+64.7%","cacheLabel":"79.0% / 97.0%","pluginToolsLabel":"0"},{"benchId":"B10","originLabel":"Official","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":1.7,"compMsLabel":"N/A (inline)","e2eSecLabel":"39.0 s","e2eDeltaLabel":"+129.4%","cacheLabel":"48.0% / 82.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"uncompressed","completedCount":4,"attemptedCount":4,"triggeredCount":0,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":null,"compMsLabel":"—","e2eSecLabel":"9.5 s","e2eDeltaLabel":"0.0%","cacheLabel":"99.0% / 99.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"dsh-basic","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":50,"attemptedAccuracyPct":50,"macroLabel":"66.67%","deltaPp":-25,"rVal":3,"compMsLabel":"1800 ms","e2eSecLabel":"11.2 s","e2eDeltaLabel":"+17.9%","cacheLabel":"74.0% / 96.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"plugin-a","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":100,"attemptedAccuracyPct":100,"macroLabel":"133.33%","deltaPp":25,"rVal":2.7,"compMsLabel":"3200 ms","e2eSecLabel":"14.5 s","e2eDeltaLabel":"+52.6%","cacheLabel":"69.0% / 97.0%","pluginToolsLabel":"0"},{"benchId":"B11","originLabel":"Official+Stress","armName":"plugin-b-inline","completedCount":4,"attemptedCount":4,"triggeredCount":4,"hasWarning":false,"completedAccuracyPct":75,"attemptedAccuracyPct":75,"macroLabel":"100.00%","deltaPp":0,"rVal":1.8,"compMsLabel":"N/A (inline)","e2eSecLabel":"26.0 s","e2eDeltaLabel":"+173.7%","cacheLabel":"22.0% / 71.0%","pluginToolsLabel":"0"}],"anomalies":[{"benchId":"B05","taskId":"tb-1","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"dsh-basic","status":"failed","passed":0,"total":1,"accuracyPct":0,"scoringMode":"binary","partialCredit":null,"steps":19,"totalSteps":19,"stepsDeltaPct":5.56,"compactionTriggered":false,"compressionRatio":null,"stage2WallMs":null,"totalCompactionWallMs":null,"wireInterceptMode":false,"compactionSelfPct":null,"R1Pct":75,"R2ToR6SteadyPct":92,"overallCacheHitPct":81.25,"endToEndWallMs":240000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.062},"usd":0.062,"auditRejectCount":0,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":19500,"pluginToolsCalled":null,"errorCode":"COMPACTION_CAPACITY_BLOCKED","errorMessage":"compaction still above threshold after 3 compaction attempts","_bid":"B05","_drift":false,"code":"COMPACTION_CAPACITY_BLOCKED","note":"compaction still above threshold after 3 compaction attempts"},{"benchId":"B09","taskId":"aw-4","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"plugin-b-inline","status":"completed","passed":0,"total":1,"accuracyPct":0,"scoringMode":"binary","partialCredit":{"passed":4,"total":10,"pct":40},"steps":10,"totalSteps":10,"stepsDeltaPct":-9.1,"compactionTriggered":false,"compressionRatio":null,"stage2WallMs":null,"totalCompactionWallMs":null,"wireInterceptMode":true,"compactionSelfPct":null,"R1Pct":88,"R2ToR6SteadyPct":95,"overallCacheHitPct":81.25,"endToEndWallMs":41000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.044},"usd":0.044,"auditRejectCount":0,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":25400,"pluginToolsCalled":null,"details":{"noTriggerDiagnostic":{"peakWireInputTokens":25400,"alignedThresholdTokens":16000}},"errorCode":null,"errorMessage":null,"_bid":"B09","_drift":true,"code":"NO_TRIGGER_DRIFT","note":"NO_TRIGGER_DRIFT (peakWire=25400 vs thr=16000)"}],"auditRetries":[{"benchId":"B03","taskId":"cb-1","modelId":"gpt-4.1","model":"gpt-4.1","modelDisplay":"GPT-4.1","arm":"plugin-a","status":"completed","passed":64,"total":100,"accuracyPct":64,"scoringMode":"continuous","partialCredit":null,"steps":6,"totalSteps":6,"stepsDeltaPct":20,"compactionTriggered":true,"compressionRatio":4.4,"stage2WallMs":15200,"totalCompactionWallMs":15200,"wireInterceptMode":false,"compactionSelfPct":97,"R1Pct":71,"R2ToR6SteadyPct":96,"overallCacheHitPct":81.25,"endToEndWallMs":44000,"usage":{"requests":8,"input":32000,"cachedInput":26000,"output":1600,"cacheHitPct":81.25,"usd":0.031},"usd":0.031,"auditRejectCount":1,"protocolErrorCount":0,"alignedThresholdTokens":16000,"peakWireInputTokens":19500,"pluginToolsCalled":null,"errorCode":null,"errorMessage":null,"_bid":"B03","code":"AUDIT_RETRY","note":"internal self-audit retries=1"}]}}},"excludedExtraArms":[],"noDsh":false}</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById('bench-data').textContent);
+  const I18N = {
+    en: {
+      defaultTitle: 'Agent Compaction Benchmark Report',
+      profile: 'Profile',
+      assertions: 'Assertions',
+      passedSuffix: 'passed',
+      reasoning: 'Reasoning',
+      modeNoDsh: 'Mode: --no-dsh (pure-algorithm)',
+      modeDsh: 'Mode: DSH + baseline enabled',
+      weightingLabel: 'Weighting',
+      weightingDefault: 'task-count (default)',
+      weightingCustomPrefix: 'custom',
+      weightingNoteCustom: 'Custom weighting active — normalized effective weights:',
+      excludedArms: 'Excluded historical arms',
+      modelLabel: 'Model:',
+      scopeLabel: 'Bench Scope:',
+      scopeAll: 'All Benchmarks',
+      scopeOfficial: 'Official-Only (excl. P0/B04)',
+      langLabel: 'Lang:',
+      armsLabel: 'Arms:',
+      capTitle: 'Capability Profile (Attempted Accuracy %)',
+      capSubBar: 'Grouped horizontal bar view (shown when fewer than 3 active dimensions)',
+      capSubRadar: 'Hover any vertex or legend item to highlight arm and inspect exact values',
+      engTitle: 'Engineering Trade-offs (5-Dimension Normalized 0–100)',
+      engSub: 'Hover any vertex or legend item to highlight arm and inspect raw deltas',
+      noActiveData: 'No active arms or dimensions selected.',
+      lbTitleAll: 'Arena Leaderboard & Pareto Analysis (All Non-P0)',
+      lbTitleOfficial: 'Arena Leaderboard & Pareto Analysis (Official-Only)',
+      thRank: 'Rank',
+      thEngine: 'Engine',
+      thPareto: 'Pareto',
+      thSignal: 'Signal Benches',
+      thCompPct: 'Mean Completion %',
+      thPooledAcc: 'Pooled Acc %',
+      thPooled: 'Pooled Ret. %',
+      thWeightedAcc: 'Weighted Acc %',
+      thWeighted: 'Weighted Ret. %',
+      thMacroRom: 'Macro RoM %',
+      thAttAcc: 'Mean Att. Acc %',
+      thDeltaPp: 'Mean Δ pp',
+      thMeanR: 'Mean R',
+      thCompMs: 'Mean Comp ms',
+      thE2eSec: 'Mean E2E (s)',
+      thE2eDelta: 'E2E Δ%',
+      thTotalUsd: 'Total USD',
+      thCostDelta: 'Total Cost Δ%',
+      thStepsDelta: 'Total Steps Δ%',
+      frontier: '★ Frontier',
+      partial: 'Partial',
+      h2hTitle: 'Head-to-Head vs <code>dsh-basic</code> (5-Dimension Deltas)',
+      h2hMissing: 'Baseline <code>dsh-basic</code> has no completed non-smoke records in this scope.',
+      thCompetitor: 'Competitor',
+      thPaired: 'Paired (Tasks)',
+      thBenchWtl: 'Bench W-T-L',
+      thTaskWtl: 'Task W-T-L',
+      thDAcc: 'Δ Acc (pp)',
+      thDR: 'Δ R (×)',
+      thDComp: 'Δ Comp (ms)',
+      thDE2e: 'Δ E2E (s / %)',
+      thDCache: 'Δ Cache (pp)',
+      thDCostSteps: 'Total Cost Δ% / Steps Δ%',
+      detailsTitle: 'Per-Benchmark Metrics & Anomaly Alerts',
+      benchFilter: 'Benchmark:',
+      allOpt: 'All',
+      anomalyOnly: 'Only warnings / failures / NO_TRIGGER_DRIFT',
+      thBench: 'Bench',
+      thOrigin: 'Origin',
+      thArm: 'Arm',
+      thCompAtt: 'Comp/Att (Trig)',
+      thCompleted: 'Completed %',
+      thAttempted: 'Attempted %',
+      thMacroCol: 'Macro %',
+      thE2eCol: 'E2E (s)',
+      thE2eDeltaCol: 'E2E Δ%',
+      thSteps: 'R1 / R2-R6',
+      thTools: 'Plugin Tools',
+      originMap: { 'Official': 'Official', 'Official+Stress': 'Official+Stress', 'Synthetic': 'Synthetic' },
+      noAlerts: 'No non-completed / protocol-error / NO_TRIGGER_DRIFT alerts in current filter.',
+      alertsHdr: 'Anomaly Alerts',
+      driftSummary: 'NO_TRIGGER_DRIFT Summary:',
+      auditInfoHdr: 'Internal Self-Audit Retries (Completed, Info Only)',
+      auditRetryNote: 'Completed tasks with plugin internal auditRejectCount > 0 (not flagged as anomalies)',
+      ttRaw: 'Raw',
+      ttScore: 'Score',
+      ttVsBase: 'vs uncompressed',
+      ttVsDsh: 'vs dsh-basic',
+    },
+    zh: {
+      defaultTitle: 'Agent 上下文压缩评测报告',
+      profile: '评测档位',
+      assertions: '前置断言',
+      passedSuffix: '项通过',
+      reasoning: '推理档位',
+      modeNoDsh: '模式: --no-dsh (纯算法模式)',
+      modeDsh: '模式: 已启用 DSH 与默认基线',
+      weightingLabel: '计分权重',
+      weightingDefault: '任务数加权（默认）',
+      weightingCustomPrefix: '自定义',
+      weightingNoteCustom: '已启用自定义计分权重 — 当前生效归一化权重:',
+      excludedArms: '已自动过滤历史残臂',
+      modelLabel: '模型:',
+      scopeLabel: '题库范围:',
+      scopeAll: '全部题库',
+      scopeOfficial: '仅公开官方题 (剔除 P0/B04)',
+      langLabel: '语言:',
+      armsLabel: '对比方案:',
+      capTitle: '能力维度画像 (Attempted 准确率 %)',
+      capSubBar: '分组横向条形视图（有效维度少于 3 个时自动切换）',
+      capSubRadar: '鼠标悬浮节点或图例可高亮该方案并查看精确数值',
+      engTitle: '五维工程权衡雷达 (0–100 归一化)',
+      engSub: '悬浮节点或图例可高亮方案并查看原始数值与相对差值',
+      noActiveData: '当前筛选条件下暂无可显示的对比臂或维度。',
+      lbTitleAll: '竞技场总榜与帕累托前沿 (全非 P0 题库)',
+      lbTitleOfficial: '竞技场总榜与帕累托前沿 (仅公开官方题)',
+      thRank: '排名',
+      thEngine: '压缩方案',
+      thPareto: '帕累托',
+      thSignal: '有效题库数',
+      thCompPct: '平均完成率 %',
+      thPooledAcc: '任务池化均分 %',
+      thPooled: '任务池化保持 %',
+      thWeightedAcc: '自定义加权均分 %',
+      thWeighted: '自定义加权保持 %',
+      thMacroRom: '等题库比值 %',
+      thAttAcc: '平均绝对分 %',
+      thDeltaPp: '平均 Δ pp',
+      thMeanR: '平均压缩率 R',
+      thCompMs: '平均压缩耗时',
+      thE2eSec: '平均端到端 (s)',
+      thE2eDelta: '端到端 Δ%',
+      thTotalUsd: '总费用 (USD)',
+      thCostDelta: '总费用变化 %',
+      thStepsDelta: '总步数 Δ%',
+      frontier: '★ 前沿最优',
+      partial: '残缺覆盖',
+      h2hTitle: '相对 <code>dsh-basic</code> 五维直面对比',
+      h2hMissing: '当前范围内基线臂 <code>dsh-basic</code> 暂无已完成的非冒烟记录。',
+      thCompetitor: '竞品方案',
+      thPaired: '配对题库 (任务)',
+      thBenchWtl: '题库 胜-平-负',
+      thTaskWtl: '单题 胜-平-负',
+      thDAcc: '准确率差值',
+      thDR: '压缩率差值',
+      thDComp: '压缩耗时差',
+      thDE2e: '端到端耗时差 (s / %)',
+      thDCache: '缓存命中差值',
+      thDCostSteps: '总费用差 / 步数差',
+      detailsTitle: '逐题库明细与异常告警诊断',
+      benchFilter: '题库筛选:',
+      allOpt: '全部',
+      anomalyOnly: '仅看异常 / 失败 / NO_TRIGGER_DRIFT',
+      thBench: '题库',
+      thOrigin: '来源',
+      thArm: '方案',
+      thCompAtt: '完成/尝试 (触发)',
+      thCompleted: '完成准确率',
+      thAttempted: '尝试准确率',
+      thMacroCol: 'Macro %',
+      thE2eCol: '端到端 (s)',
+      thE2eDeltaCol: '端到端 Δ%',
+      thSteps: 'R1 / R2-R6 缓存',
+      thTools: '插件工具调用',
+      originMap: { 'Official': '官方原题', 'Official+Stress': '官方+压力', 'Synthetic': '内置合成' },
+      noAlerts: '当前筛选下无未完成、协议错误或 NO_TRIGGER_DRIFT 异常告警。',
+      alertsHdr: '异常告警',
+      driftSummary: 'NO_TRIGGER_DRIFT 阈值漂移汇总:',
+      auditInfoHdr: '插件内部审计自检重试记录（任务已完成，仅作信息参考）',
+      auditRetryNote: '状态均为 completed 且内部自检重试 auditRejectCount > 0，不打异常红标',
+      ttRaw: '实测原值',
+      ttScore: '归一化分值',
+      ttVsBase: '相对裸跑',
+      ttVsDsh: '相对 dsh-basic',
+    },
+  };
+
+  const HELP_GLOSSARY = {
+    en: {
+      pareto: {
+        title: 'Pareto Frontier & [Partial]',
+        desc: '2D ε-Pareto Frontier over Quality Retention and Compression Ratio. Best Quality leads quality; High R offers stronger compression at comparable quality. Arms missing benchmarks are tagged [Partial] and excluded from Frontier dominance.',
+        formula: 'Dead-zone: Quality ±1.0%, GeoMean R ±0.15× (full-coverage non-P0 only)',
+      },
+      signalBenches: {
+        title: 'Signal Benches',
+        desc: 'Number of non-P0 benchmarks where uncompressed baseline > 0%. Floor (0%) benchmarks are still counted in pooled accuracy/retention and listed separately below.',
+        formula: 'Count(bench != P0 && uncompressed > 0%)',
+      },
+      completion: {
+        title: 'Mean Completion %',
+        desc: 'Average task completion rate across ALL non-P0 benchmarks (both Signal and Floor). Timeouts, crashes, and budget stops directly penalize this score and cannot hide under Floor.',
+        formula: 'mean_b( completed_b / attempted_b × 100% )',
+      },
+      pooledAcc: {
+        title: 'Pooled Acc % (Task-Weighted Absolute Accuracy)',
+        desc: 'Attempted accuracy across all non-P0 benchmarks weighted by task count (including B05 Floor rescues). Failed/incomplete tasks score 0%.',
+        formula: 'Σ(n_b · AttAcc_{b,arm}) / Σ n_b',
+      },
+      weightedAcc: {
+        title: 'Weighted Acc % (Custom Weighting)',
+        desc: 'Attempted accuracy across active non-P0 benchmarks weighted by your custom --weights configuration. Failed/incomplete tasks score 0%.',
+        formula: 'Σ(w_b · AttAcc_{b,arm}) / Σ w_b  (Σ w_b = 1.0)',
+      },
+      pooledRet: {
+        title: 'Pooled Ret. % (Task-Weighted Retention Ratio)',
+        desc: 'Primary ranking metric: sum-then-divide retention vs uncompressed across ALL non-P0 benchmarks. Note: >100% means the compactor outperformed the uncompressed baseline (NOT an absolute score >100). Prevents 2-task 200% ratio inversion.',
+        formula: 'Σ(n_b · AttAcc_{b,arm}) / Σ(n_b · AttAcc_{b,base}) × 100%',
+      },
+      weightedRet: {
+        title: 'Weighted Ret. % (Custom-Weighted Retention)',
+        desc: 'Primary ranking metric under custom --weights: weighted ratio of Attempted Accuracy vs uncompressed across active non-P0 benchmarks. Note: >100% means beating uncompressed baseline.',
+        formula: 'Σ(w_b · AttAcc_{b,arm}) / Σ(w_b · AttAcc_{b,base}) × 100%',
+      },
+      macroRom: {
+        title: 'Macro RoM % (Equal-Benchmark Ratio of Means)',
+        desc: 'Equal-benchmark perspective computed by averaging per-benchmark Attempted Accuracy first, then dividing by the baseline mean. Avoids small-denominator ratio explosion.',
+        formula: 'mean_b(AttAcc_{b,arm}) / mean_b(AttAcc_{b,base}) × 100%',
+      },
+      attAcc: {
+        title: 'Mean Att. Acc %',
+        desc: 'Unweighted mean of Attempted Accuracy % across all non-P0 benchmarks (incomplete/failed tasks count as 0).',
+        formula: 'mean_b( passed_b / attempted_b × 100% )',
+      },
+      deltaPp: {
+        title: 'Mean Δ pp (Percentage-Point Delta)',
+        desc: 'Mean absolute score difference vs uncompressed in percentage points across paired tasks (e.g. 70% -> 80% is +10.00 pp).',
+        formula: 'mean_b( PairedArm% − PairedBase% )',
+      },
+      geoR: {
+        title: 'GeoMean R (×) (Weighted Geometric Mean Compression Ratio)',
+        desc: 'Task/weight-weighted geometric mean of same-scale compression ratios across triggered tasks. Geometric mean avoids arithmetic skew where 2.0× and 0.5× average to 1.25× instead of cancelling to 1.0×.',
+        formula: 'exp( Σ(w_i · ln R_i) / Σ w_i ), strictly same-scale before/after',
+      },
+      compMs: {
+        title: 'Mean Comp ms',
+        desc: 'Mean wall time spent inside the compaction stage on Signal benchmarks. Wire-intercept proxies show N/A (inline) when no separate compaction timer is emitted; use E2E Wall for true speed.',
+        formula: 'mean_b( avgTotalCompactionWallMs ) (excl. N/A inline)',
+      },
+      inlineComp: {
+        title: 'N/A (inline) Latency',
+        desc: 'This arm runs via inline wire interception on the API request path without separate pre/post compaction timing. Compare Mean E2E (s) and E2E Δ% for true end-to-end latency.',
+        formula: 'See Mean E2E (s) & E2E Δ% for wall-clock overhead',
+      },
+      e2e: {
+        title: 'Mean E2E (s)',
+        desc: 'Task-weighted true end-to-end wall-clock duration per completed task across all non-P0 benchmarks, capturing both LLM calls and inline proxy overhead.',
+        formula: 'Σ totalEndToEndWallMs / (1000 · completedTasks)',
+      },
+      e2eDelta: {
+        title: 'E2E Δ%',
+        desc: 'Relative change in total end-to-end wall-clock time across paired tasks vs uncompressed baseline (+% = slower, -% = faster).',
+        formula: '(Σ armE2E_ms − Σ baseE2E_ms) / Σ baseE2E_ms × 100%',
+      },
+      totalUsd: {
+        title: 'Total USD',
+        desc: 'Sum of API USD spend across all non-P0 benchmarks evaluated for this arm (empty if unpriced tokens-only mode).',
+        formula: 'Σ_{b != P0} armUsd_b',
+      },
+      totalCost: {
+        title: 'Total Cost Δ%',
+        desc: 'Aggregated total USD percentage delta across all paired priced non-P0 benchmarks. Prevents tiny cached baselines ($0.01) from blowing up unweighted average percentages.',
+        formula: '(Σ armUsd − Σ baseUsd) / Σ baseUsd × 100%',
+      },
+      totalSteps: {
+        title: 'Total Steps Δ%',
+        desc: 'Aggregated total agent step percentage change across paired non-P0 tasks vs uncompressed. Prevents short 3-step tasks from skewing per-benchmark averages.',
+        formula: '(Σ armSteps − Σ baseSteps) / Σ baseSteps × 100%',
+      },
+      h2hPaired: {
+        title: 'Paired Benches (Tasks)',
+        desc: 'Non-P0 benchmarks and individual tasks where both Competitor and dsh-basic have records (including failed/incomplete attempts scored as 0).',
+        formula: 'Count(benches) ( Count(tasks) )',
+      },
+      h2hBenchWtl: {
+        title: 'Bench W-T-L',
+        desc: 'Benchmark-level Win-Tie-Loss record of Competitor vs dsh-basic by Attempted Accuracy (tie threshold ±0.01 pp).',
+        formula: 'W: acc_arm > acc_dsh | T: |Δ|<=0.01pp | L: acc_arm < acc_dsh',
+      },
+      h2hTaskWtl: {
+        title: 'Task W-T-L',
+        desc: 'Task-level Win-Tie-Loss across all paired non-P0 tasks. Opponent crashes or incomplete tasks score 0 so stability wins count fairly.',
+        formula: 'Completed task vs failed task (0) counts as Win',
+      },
+      h2hDAcc: {
+        title: 'Δ Acc (pp) vs dsh-basic',
+        desc: 'Task-weighted Attempted Accuracy delta (Competitor − dsh-basic). Paired over ALL attempted tasks (crashes count as 0) so sign stays consistent with Task W-T-L.',
+        formula: 'Σ(Acc_{t,arm} − Acc_{t,dsh}) / pairedTasks',
+      },
+      h2hDR: {
+        title: 'Δ R (×) vs dsh-basic',
+        desc: 'Difference between task-weighted geometric mean compression ratio of Competitor minus dsh-basic on completed triggered pairs.',
+        formula: 'GeoMean(R_arm) − GeoMean(R_dsh)',
+      },
+      h2hDComp: {
+        title: 'Δ Comp (ms)',
+        desc: 'Mean per-task compaction wall latency difference (Competitor − dsh-basic). Shows N/A (inline) when Competitor uses inline wire interception without separate timing.',
+        formula: 'mean_t( compMs_arm − compMs_dsh )',
+      },
+      h2hDE2e: {
+        title: 'Δ E2E (s / %)',
+        desc: 'Mean end-to-end wall time difference in seconds per completed paired task and overall percentage change vs dsh-basic.',
+        formula: 'Δs = (Σ armE2E − Σ dshE2E)/(1000·N) | % = ΔΣ / Σ dshE2E',
+      },
+      h2hDCache: {
+        title: 'Δ Cache (pp) (Steady R2–R6)',
+        desc: 'Difference in steady post-compaction KV cache hit rate (turns R2–R6 after compaction) between Competitor and dsh-basic.',
+        formula: 'mean_t( R2ToR6_arm − R2ToR6_dsh )',
+      },
+      h2hDCostSteps: {
+        title: 'Total Cost Δ% / Steps Δ%',
+        desc: 'Aggregated total USD cost delta and aggregated total agent step delta vs dsh-basic across all completed paired tasks.',
+        formula: 'Cost: ΔΣUsd / Σ dshUsd | Steps: ΔΣSteps / Σ dshSteps',
+      },
+      origin: {
+        title: 'Benchmark Origin',
+        desc: 'Official = unmodified upstream task; Official+Stress = upstream task + context padding/format/injection checks (B02, B11); Synthetic = built-in harness task (P0, B04).',
+        formula: 'Toggle Official-Only above to exclude Synthetic tasks',
+      },
+      compAtt: {
+        title: 'Comp/Att (Trig)',
+        desc: 'Completed / Attempted tasks (Compaction-Triggered tasks). A red ! badge marks incomplete tasks, protocol errors, or NO_TRIGGER_DRIFT (never triggered by normal internal retries).',
+        formula: 'completed / attempted (compactionTriggered)',
+      },
+      completedAcc: {
+        title: 'Completed Accuracy %',
+        desc: 'Mean accuracy over completed tasks only (does not penalize crashes). Compare with Attempted % to spot instability.',
+        formula: 'mean(accuracyPct over completed tasks)',
+      },
+      attemptedAcc: {
+        title: 'Attempted Accuracy %',
+        desc: 'True reliability-aware accuracy over ALL attempted tasks: crashed, timed-out, or budget-capped tasks count as 0%.',
+        formula: '(Σ accuracyPct_completed) / attemptedCount',
+      },
+      macroCol: {
+        title: 'Macro % (Single-Benchmark Retention)',
+        desc: 'Paired completed accuracy divided by uncompressed on this benchmark. N/A (Floor) means uncompressed === 0%; [Low-Base] flags 0 < base < 15% where small gains look >200%.',
+        formula: 'pairedArmAcc / pairedBaseAcc × 100%',
+      },
+      r1r2: {
+        title: 'R1 / R2-R6 KV Cache Hit %',
+        desc: 'R1 = prompt cache hit on the very first turn right after compaction (sensitive to summary/prefix stability); R2-R6 = steady-state cache hit across subsequent turns 2–6.',
+        formula: 'cachedInputTokens / inputTokens × 100%',
+      },
+      pluginTools: {
+        title: 'Plugin Tool Calls',
+        desc: 'Total dynamic calls (and non-empty hits) to tools registered by the compaction plugin during agent turns.',
+        formula: 'totalCalls (hits; top tools)',
+      },
+      auditRetry: {
+        title: 'AUDIT_RETRY (Info Only)',
+        desc: 'Completed tasks where the plugin rejected an internal draft/audit attempt and retried before succeeding (auditRejectCount > 0). Not counted as a failure or anomaly.',
+        formula: 'status === completed && auditRejectCount > 0',
+      },
+      noTriggerDrift: {
+        title: 'NO_TRIGGER_DRIFT',
+        desc: 'Threshold drift warning: the task peak wire input reached >= 1.25× alignedThresholdTokens without triggering compaction.',
+        formula: 'peakWireInputTokens >= 1.25 × alignedThresholdTokens && !triggered',
+      },
+    },
+    zh: {
+      pareto: {
+        title: '帕累托前沿与 [Partial] 残缺标记',
+        desc: '在（质量保持率, 加权几何压缩率 R）二维空间求 ε-帕累托非支配前沿。“质量领先”质量最高，“高压缩”以相近质量换更高压缩比。漏跑题库的臂标 [Partial]，不参与抢占 Frontier。',
+        formula: '噪声死区：质量 ±1.0%、压缩倍率 ±0.15×（仅全覆盖非 P0 方案参评）',
+      },
+      signalBenches: {
+        title: '有效信号题库数',
+        desc: '裸跑基线 uncompressed > 0% 的非 P0 题库数量。裸跑为 0% 的 Floor 题库（如 B05）仍会正常计入总榜的任务池化均分与保持率。',
+        formula: 'Count(bench != P0 且 uncompressed > 0%)',
+      },
+      completion: {
+        title: '平均完成率 %',
+        desc: '全部非 P0 题库（含 Signal 与 Floor）的平均任务完成率。报错、超时或预算熔断会直接拉低此指标，绝不借 Floor 分层隐藏崩溃惩罚。',
+        formula: 'mean_b( 完成题数 / 尝试题数 × 100% )',
+      },
+      pooledAcc: {
+        title: '任务池化均分 %（按任务数加权）',
+        desc: '覆盖全部非 P0 题库（含 B05 Floor 救活得分），按各题库任务数加权的 Attempted 绝对准确率，失败/未完成按 0% 计分。',
+        formula: 'Σ(n_b · AttAcc_{b,arm}) / Σ n_b',
+      },
+      weightedAcc: {
+        title: '自定义加权均分 %',
+        desc: '按 --weights 自定义权重加权的 Attempted 绝对准确率，失败/未完成按 0% 计分，顶部元信息与总榜上方已披露实际归一化占比。',
+        formula: 'Σ(w_b · AttAcc_{b,arm}) / Σ w_b  (Σ w_b = 1.0)',
+      },
+      pooledRet: {
+        title: '任务池化保持 %（主榜排序依据）',
+        desc: '全非 P0 题库先按任务数加权求和、再与裸跑基线加权总和相除。注意：>100% 代表压缩后总体表现反超裸跑基线（并非绝对分超过 100），先求和再除彻底消除 2 题小样本 200% 倒挂总榜。',
+        formula: 'Σ(n_b · AttAcc_{b,arm}) / Σ(n_b · AttAcc_{b,base}) × 100%',
+      },
+      weightedRet: {
+        title: '自定义加权保持 %（主榜排序依据）',
+        desc: '启用自定义 --weights 时的加权保持率：按各题库归一化权重先加权求和、再与基线加权总和相除。>100% 表示整体超越裸跑基线。',
+        formula: 'Σ(w_b · AttAcc_{b,arm}) / Σ(w_b · AttAcc_{b,base}) × 100%',
+      },
+      macroRom: {
+        title: '等题库比值 %（Macro RoM）',
+        desc: '等题库权重视角：先分别计算所有非 P0 题库 Attempted 准确率的等权均值，再与裸跑等权均值相除，免疫单个小分母题库比值爆炸。',
+        formula: 'mean_b(AttAcc_{b,arm}) / mean_b(AttAcc_{b,base}) × 100%',
+      },
+      attAcc: {
+        title: '平均绝对分 %',
+        desc: '全部非 P0 题库 Attempted 准确率（失败计 0%）的不加权算术均值，反映各题库等权下的平均得分水平。',
+        formula: 'mean_b( passed_b / attempted_b × 100% )',
+      },
+      deltaPp: {
+        title: '平均 Δ pp（百分点差值）',
+        desc: '在有效信号题库上相对裸跑基线的绝对得分差值（pp = 百分点，例如从 70% 提升到 80% 记为 +10.00 pp）。',
+        formula: 'mean_b( 配对方案分% − 配对裸跑分% )',
+      },
+      geoR: {
+        title: '加权几何压缩率 R (×)',
+        desc: '按有效触发任务数（或自定义权重）加权的几何平均压缩倍率，且严格限制同标尺相除（真 wire 配真 wire 或快照配快照）。用几何平均可避免 2× 与 0.5× 被算术平均成 1.25×（实际应抵消为 1.0×）。',
+        formula: 'exp( Σ(w_i · ln R_i) / Σ w_i )',
+      },
+      compMs: {
+        title: '平均压缩耗时 (ms)',
+        desc: '有效信号题库中单独压缩阶段的墙钟耗时均值。内联 wire 代理类方案因无独立计时显示 N/A (inline)，真实速度请对比端到端 E2E 耗时。',
+        formula: 'mean_b( avgTotalCompactionWallMs )（不含 N/A inline）',
+      },
+      inlineComp: {
+        title: 'N/A (inline) 内联耗时说明',
+        desc: '该插件通过请求链路内联拦截改写上下文，未产生独立压缩阶段计时（不以 0 ms 占便宜）。请结合“平均端到端 (s)”与“端到端 Δ%”评估真实延迟开销。',
+        formula: '真实延迟请看：平均端到端 (s) 与 端到端 Δ%',
+      },
+      e2e: {
+        title: '平均端到端 (s)',
+        desc: '全部非 P0 题库按完成题数加权的单题真实端到端墙钟耗时（秒），完整包含模型推理与内联压缩/检索开销，所有方案完全同口径。',
+        formula: 'Σ 总端到端毫秒 / (1000 × 总完成题数)',
+      },
+      e2eDelta: {
+        title: '端到端 Δ%',
+        desc: '全部已配对完成任务的总端到端时间相对裸跑的增减幅度（+% 代表变慢，-% 代表更快），堵住内联代理隐藏耗时漏洞。',
+        formula: '(Σ 方案端到端 − Σ 裸跑端到端) / Σ 裸跑端到端 × 100%',
+      },
+      totalUsd: {
+        title: '总费用 (USD)',
+        desc: '该方案在全部非 P0 题库上的 API 总美元开销（若为无单价纯 Token 模式则显示未定价）。',
+        formula: 'Σ_{b != P0} armUsd_b',
+      },
+      totalCost: {
+        title: '总费用 Δ%',
+        desc: '先汇总全套已配对定价题库的总美元，再求相对裸跑的总涨幅，避免几厘钱缓存小分母把各库百分比均值拉爆到 +900%。',
+        formula: '(Σ 方案总USD − Σ 裸跑总USD) / Σ 裸跑总USD × 100%',
+      },
+      totalSteps: {
+        title: '总步数 Δ%',
+        desc: '先汇总全部非 P0 配对任务的总交互步数，再求相对裸跑的变化比例，消除 3 步短题库“多 1 步=+33%”带来的等权失真。',
+        formula: '(Σ 方案总步数 − Σ 裸跑总步数) / Σ 裸跑总步数 × 100%',
+      },
+      h2hPaired: {
+        title: '配对题库 (任务数)',
+        desc: '竞品与 dsh-basic 均有尝试记录的非 P0 题库数与单题总数（含一方崩溃按 0 分计入的配对）。',
+        formula: '配对题库数 (配对单题数)',
+      },
+      h2hBenchWtl: {
+        title: '题库 胜-平-负',
+        desc: '按题库级别 Attempted 准确率统计竞品相对 dsh-basic 的胜-平-负（±0.01 pp 以内算平局）。',
+        formula: '胜: 方案 > dsh | 平: |差|<=0.01pp | 负: 方案 < dsh',
+      },
+      h2hTaskWtl: {
+        title: '单题 胜-平-负',
+        desc: '按单题统计的胜-平-负。含“Attempted 全配对”规则：对手崩溃/未完成记 0 分，我方做对即记 1 胜。',
+        formula: '我方完成得分 vs 对手崩溃(0分) 记为胜',
+      },
+      h2hDAcc: {
+        title: '准确率差值 Δ Acc (pp)',
+        desc: '按全部配对任务数加权的 Attempted 准确率差值（竞品 − dsh-basic，崩溃题按 0 计），与单题胜-平-负方向严格一致。',
+        formula: 'Σ(Acc_{t,竞品} − Acc_{t,dsh}) / 配对单题总数',
+      },
+      h2hDR: {
+        title: '压缩率差值 Δ R (×)',
+        desc: '在双方均完成并触发压缩的非 P0 任务上，竞品与 dsh-basic 加权几何平均压缩率 R 的差值。',
+        formula: 'GeoMean(R_竞品) − GeoMean(R_dsh)',
+      },
+      h2hDComp: {
+        title: '压缩耗时差 Δ Comp (ms)',
+        desc: '双边已完成压缩阶段单题耗时差值（竞品 − dsh-basic）。内联代理若无独立耗时则标 N/A (inline)。',
+        formula: 'mean_t( compMs_竞品 − compMs_dsh )',
+      },
+      h2hDE2e: {
+        title: '端到端耗时差 (s / %)',
+        desc: '双方均完成任务上的单题平均端到端秒数差值，以及全套总端到端墙钟时间相对 dsh-basic 的百分比差值。',
+        formula: 'Δ秒 = (Σ 竞品E2E − Σ dshE2E)/(1000·N) | % = 差值 / Σ dshE2E',
+      },
+      h2hDCache: {
+        title: '稳态缓存命中差值 Δ Cache (pp)',
+        desc: '压缩后第 2–6 轮（R2–R6 稳态期）Prompt KV Cache 命中率的平均百分点差值（竞品 − dsh-basic）。',
+        formula: 'mean_t( R2ToR6_竞品 − R2ToR6_dsh )',
+      },
+      h2hDCostSteps: {
+        title: '总费用差 / 总步数差',
+        desc: '在所有已完成配对任务上，相对 dsh-basic 的全套总美元开销变化 % 与总步数变化 %。',
+        formula: '费用: ΔΣUSD / Σ dshUSD | 步数: ΔΣSteps / Σ dshSteps',
+      },
+      origin: {
+        title: '题库来源分类',
+        desc: '官方原题 = 未改造公开题库；官方+压力 = 公开题库叠加长日志填充/格式校验/抗注入检查（B02、B11）；内置合成 = 评测台合成题（P0、B04）。',
+        formula: '可用上方“仅公开官方题”一键剔除内置合成题库',
+      },
+      compAtt: {
+        title: '完成/尝试 (触发次数)',
+        desc: '已完成 / 总尝试题数（实际触发压缩题数）。仅任务失败、协议错误或 NO_TRIGGER_DRIFT 才亮红标 !，正常内部审计重试不打红标。',
+        formula: 'completed / attempted (triggered)',
+      },
+      completedAcc: {
+        title: '完成准确率 %',
+        desc: '仅统计 status=completed 题目的平均分（不扣崩溃惩罚），请与“尝试准确率 %”对照识别崩溃掩盖。',
+        formula: 'mean(已完成样本 accuracyPct)',
+      },
+      attemptedAcc: {
+        title: '尝试准确率 %',
+        desc: '含稳定性的真实准确率：失败、超时、预算熔断的任务均按 0% 计入分母。',
+        formula: '(Σ 已完成样本 accuracyPct) / 总尝试题数',
+      },
+      macroCol: {
+        title: 'Macro %（单库保持率）',
+        desc: '单题库配对保持率（方案 ÷ 裸跑 × 100%）。裸跑为 0% 时显示 N/A (Floor)；0 < 裸跑 < 15% 时标 [Low-Base] 并在老口径等权均值中剔除防 200% 虚高。',
+        formula: 'pairedArmAcc / pairedBaseAcc × 100%',
+      },
+      r1r2: {
+        title: 'R1 / R2-R6 KV 缓存命中率',
+        desc: 'R1 = 压缩刚结束首轮的 KV 缓存命中率（最检验摘要/前缀锚点设计）；R2-R6 = 压缩后第 2–6 轮稳态缓存命中率。',
+        formula: 'cachedInputTokens / inputTokens × 100%',
+      },
+      pluginTools: {
+        title: '插件工具调用次数',
+        desc: '会话期间模型动态调用压缩插件注册工具的总次数（含非空有效命中数 hits 及高频工具名）。',
+        formula: 'totalCalls (hits; 高频工具统计)',
+      },
+      auditRetry: {
+        title: 'AUDIT_RETRY（内部自检重试，非报错）',
+        desc: '任务最终 status=completed，仅表示插件内部先审计拦截并自动重写过摘要（auditRejectCount > 0），属于正常自检机制，不计入异常告警。',
+        formula: 'status === completed && auditRejectCount > 0',
+      },
+      noTriggerDrift: {
+        title: 'NO_TRIGGER_DRIFT（阈值未触发漂移）',
+        desc: '单题真实请求输入峰值已达到对齐阈值的 1.25 倍以上，却整局未触发压缩，提示可能存在阈值换算或配置漂移。',
+        formula: 'peakWireInputTokens >= 1.25 × alignedThresholdTokens && 未触发',
+      },
+    },
+  };
+
+  const modelIds = Object.keys(DATA.modelsData || {});
+  const state = {
+    lang: DATA.defaultLang === 'zh' ? 'zh' : 'en',
+    modelId: modelIds[0] || null,
+    scope: 'all',
+    hiddenArms: new Set(),
+    hoveredArm: null,
+    benchFilter: 'ALL',
+    anomalyOnly: false,
+  };
+
+  function tr() {
+    return I18N[state.lang] || I18N.en;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+  }
+
+  function fmt(v, suffix, digits) {
+    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+    return Number(v).toFixed(digits === undefined ? 2 : digits) + (suffix || '');
+  }
+
+  function fmtSigned(v, suffix, digits) {
+    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+    return (v > 0 ? '+' : '') + Number(v).toFixed(digits === undefined ? 2 : digits) + (suffix || '');
+  }
+
+  function fmtUsd(v) {
+    if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+    return '$' + Number(v).toFixed(2);
+  }
+
+  function wrapAxis(text, maxChars) {
+    const s = String(text || '').trim();
+    if (s.length <= maxChars) return [s];
+    const parenIdx = s.indexOf(' (');
+    if (parenIdx > 2 && parenIdx <= maxChars + 2) {
+      return [s.slice(0, parenIdx).trim(), s.slice(parenIdx + 1).trim()];
+    }
+    const mid = Math.floor(s.length / 2);
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 1; i < s.length - 1; i++) {
+      if (s[i] === ' ') {
+        const d = Math.abs(i - mid);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+    }
+    if (bestIdx > 0) return [s.slice(0, bestIdx).trim(), s.slice(bestIdx + 1).trim()];
+    return [s.slice(0, maxChars).trim(), s.slice(maxChars).trim()];
+  }
+
+  function renderHeader() {
+    const t = tr();
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    const titleStr = state.lang === 'zh'
+      ? (DATA.defaultLang === 'zh' && DATA.title ? DATA.title : t.defaultTitle)
+      : (DATA.defaultLang === 'en' && DATA.title ? DATA.title : t.defaultTitle);
+    document.title = titleStr;
+    document.getElementById('reportTitle').textContent = titleStr;
+    const mBundle = DATA.modelsData[state.modelId];
+    const scopeW = (mBundle && (state.scope === 'officialOnly' && mBundle.officialOnly ? mBundle.officialOnly.weighting : mBundle.all && mBundle.all.weighting)) || DATA.meta.weighting;
+    const wText = scopeW && scopeW.mode === 'custom'
+      ? (t.weightingCustomPrefix + ' (' + (scopeW.rawExpr || '') + ')' + (scopeW.effExpr ? ' -> ' + scopeW.effExpr : ''))
+      : t.weightingDefault;
+    const metaParts = [
+      t.profile + ': ' + (DATA.meta.profile || 'n/a'),
+      t.assertions + ': ' + (DATA.meta.selfCheckAssertionsPassed || 0) + ' ' + t.passedSuffix,
+      t.reasoning + ': ' + (DATA.meta.reasoningEffort || 'n/a'),
+      DATA.noDsh ? t.modeNoDsh : t.modeDsh,
+      t.weightingLabel + ': ' + wText,
+    ];
+    if (DATA.excludedExtraArms && DATA.excludedExtraArms.length) {
+      metaParts.push(t.excludedArms + ': ' + DATA.excludedExtraArms.join(', '));
+    }
+    document.getElementById('metaBar').innerHTML = metaParts.map((p) => {
+      const cls = p.indexOf(t.weightingCustomPrefix + ' (') >= 0 ? ' class="badge badge-frontier"' : '';
+      return '<span' + cls + '>' + esc(p) + '</span>';
+    }).join('');
+  }
+
+  const tooltip = document.getElementById('tooltip');
+  function showTip(evt, html) {
+    tooltip.innerHTML = html;
+    tooltip.style.display = 'block';
+    const tipW = tooltip.offsetWidth || 320;
+    const tipH = tooltip.offsetHeight || 160;
+    let x = evt.clientX + 14;
+    let y = evt.clientY + 14;
+    if (x + tipW + 8 > window.innerWidth) x = evt.clientX - tipW - 14;
+    if (y + tipH + 8 > window.innerHeight) y = evt.clientY - tipH - 14;
+    tooltip.style.left = Math.max(8, x) + 'px';
+    tooltip.style.top = Math.max(8, y) + 'px';
+  }
+  function hideTip() {
+    tooltip.style.display = 'none';
+  }
+  function thHelp(key, label) {
+    return '<th data-help="' + esc(key) + '"><span class="help-lbl">' + esc(label) + '</span></th>';
+  }
+  function renderHelpTip(evt, key) {
+    const dict = HELP_GLOSSARY[state.lang] || HELP_GLOSSARY.en;
+    const item = dict && dict[key];
+    if (!item) return;
+    let html = '<div class="tt-arm">' + esc(item.title) + '</div>' +
+      '<div class="tt-desc">' + esc(item.desc) + '</div>';
+    if (item.formula) html += '<div class="tt-formula">' + esc(item.formula) + '</div>';
+    showTip(evt, html);
+  }
+  document.addEventListener('mouseover', (evt) => {
+    const el = evt.target && evt.target.closest ? evt.target.closest('[data-help]') : null;
+    if (el) renderHelpTip(evt, el.getAttribute('data-help'));
+  });
+  document.addEventListener('mousemove', (evt) => {
+    const el = evt.target && evt.target.closest ? evt.target.closest('[data-help]') : null;
+    if (el && tooltip.style.display === 'block') renderHelpTip(evt, el.getAttribute('data-help'));
+  });
+  document.addEventListener('mouseout', (evt) => {
+    const el = evt.target && evt.target.closest ? evt.target.closest('[data-help]') : null;
+    if (el) {
+      const next = evt.relatedTarget && evt.relatedTarget.closest ? evt.relatedTarget.closest('[data-help]') : null;
+      if (next !== el) hideTip();
+    }
+  });
+
+  function applyHoverHighlight(armName) {
+    state.hoveredArm = armName;
+    document.querySelectorAll('[data-arm]').forEach((el) => {
+      const a = el.getAttribute('data-arm');
+      if (!armName) {
+        el.style.opacity = '';
+      } else {
+        el.style.opacity = a === armName ? '1' : '0.16';
+      }
+    });
+  }
+
+  function renderControls(scopeData) {
+    const t = tr();
+    const mHost = document.getElementById('modelTabs');
+    mHost.innerHTML = '<span class="btn-label">' + esc(t.modelLabel) + '</span>' + modelIds.map((id) => {
+      const disp = DATA.modelsData[id].modelDisplay || id;
+      return '<button class="tab' + (id === state.modelId ? ' active' : '') + '" data-model="' + esc(id) + '">' + esc(disp) + '</button>';
+    }).join('');
+    mHost.querySelectorAll('button[data-model]').forEach((b) => {
+      b.onclick = () => {
+        state.modelId = b.getAttribute('data-model');
+        renderAll();
+      };
+    });
+
+    const mBundle = DATA.modelsData[state.modelId];
+    const hasOfficial = Boolean(mBundle && mBundle.officialOnly);
+    const sHost = document.getElementById('scopeBtns');
+    sHost.innerHTML = '<span class="btn-label">' + esc(t.scopeLabel) + '</span>' +
+      '<button class="scope-btn' + (state.scope === 'all' ? ' active' : '') + '" data-scope="all">' + esc(t.scopeAll) + '</button>' +
+      (hasOfficial ? '<button class="scope-btn' + (state.scope === 'officialOnly' ? ' active' : '') + '" data-scope="officialOnly">' + esc(t.scopeOfficial) + '</button>' : '');
+    sHost.querySelectorAll('button[data-scope]').forEach((b) => {
+      b.onclick = () => {
+        state.scope = b.getAttribute('data-scope');
+        renderAll();
+      };
+    });
+
+    const lHost = document.getElementById('langSwitch');
+    lHost.innerHTML = '<span class="btn-label">' + esc(t.langLabel) + '</span>' +
+      '<button class="lang-btn' + (state.lang === 'zh' ? ' active' : '') + '" data-lang="zh">中文</button>' +
+      '<button class="lang-btn' + (state.lang === 'en' ? ' active' : '') + '" data-lang="en">EN</button>';
+    lHost.querySelectorAll('button[data-lang]').forEach((b) => {
+      b.onclick = () => {
+        state.lang = b.getAttribute('data-lang');
+        renderAll();
+      };
+    });
+
+    const aHost = document.getElementById('armPills');
+    const arms = scopeData.viz.armOrder || [];
+    aHost.innerHTML = '<span class="btn-label">' + esc(t.armsLabel) + '</span>' + arms.map((armName) => {
+      const st = scopeData.viz.armStyles[armName];
+      const active = !state.hiddenArms.has(armName);
+      return '<label class="arm-pill' + (active ? '' : ' inactive') + '" data-pill="' + esc(armName) + '">' +
+        '<input type="checkbox" ' + (active ? 'checked' : '') + ' data-arm-chk="' + esc(armName) + '"/>' +
+        '<span class="dot" style="background:' + esc(st.stroke) + '"></span>' + esc(armName) + '</label>';
+    }).join('');
+    aHost.querySelectorAll('input[data-arm-chk]').forEach((chk) => {
+      chk.onchange = () => {
+        const a = chk.getAttribute('data-arm-chk');
+        if (chk.checked) state.hiddenArms.delete(a);
+        else state.hiddenArms.add(a);
+        renderAll();
+      };
+    });
+  }
+
+  function dimLabelFor(d) {
+    return state.lang === 'zh' ? (d.labelZh || d.dimLabelZh || d.label || d.dimLabel) : (d.label || d.dimLabel);
+  }
+
+  function buildInteractiveChartSvg(chartSpec) {
+    const t = tr();
+    const dims = chartSpec.dimensions || [];
+    const series = (chartSpec.series || []).filter((s) => !state.hiddenArms.has(s.armName));
+    if (dims.length === 0 || series.length === 0) {
+      return '<div style="color:#64748B;font-size:13px;padding:18px 0;">' + esc(t.noActiveData) + '</div>';
+    }
+    const W = 640;
+    if (chartSpec.chartKind === 'bar') {
+      const left = 180;
+      const maxW = 290;
+      const gH = Math.max(46, series.length * 22 + 12);
+      const barH = Math.max(200, 72 + dims.length * gH);
+      let svg = '<svg class="interactive-svg" viewBox="0 0 ' + W + ' ' + barH + '">';
+      for (const pct of [0, 25, 50, 75, 100]) {
+        const gx = left + (maxW * pct) / 100;
+        svg += '<line x1="' + gx + '" y1="20" x2="' + gx + '" y2="' + (24 + dims.length * gH) + '" stroke="#E2E8F0"/>';
+        svg += '<text x="' + gx + '" y="' + (40 + dims.length * gH) + '" text-anchor="middle" font-size="10.5" fill="#64748B">' + pct + '%</text>';
+      }
+      let y = 26;
+      dims.forEach((d, di) => {
+        svg += '<text x="' + (left - 10) + '" y="' + (y + 14) + '" text-anchor="end" font-size="11.5" font-weight="600" fill="#1E293B">' + esc(dimLabelFor(d)) + '</text>';
+        let by = y;
+        series.forEach((s) => {
+          const pt = s.points[di];
+          const bw = Math.max(2, (maxW * Math.max(0, Math.min(100, pt.score))) / 100);
+          svg += '<rect class="arm-poly" data-arm="' + esc(s.armName) + '" data-dim="' + di + '" x="' + left + '" y="' + by + '" width="' + bw.toFixed(1) + '" height="14" rx="2" fill="' + esc(s.style.stroke) + '" fill-opacity="' + (s.armName === 'uncompressed' ? '0.3' : '0.85') + '"/>';
+          svg += '<text class="arm-node" data-arm="' + esc(s.armName) + '" data-dim="' + di + '" x="' + (left + bw + 6).toFixed(1) + '" y="' + (by + 11) + '" font-size="11" fill="#334155">' + esc(s.armName + ': ' + pt.rawText) + '</text>';
+          by += 20;
+        });
+        y += gH;
+      });
+      svg += '</svg>';
+      return svg;
+    }
+
+    const cx = W / 2; // 320 -> symmetric 188px left/right label clearance beyond labelR
+    const cy = 202;
+    const rad = 110;
+    const labelR = 132;
+    const n = dims.length;
+    const legTop = cy + rad + 48;
+    const legRows = Math.max(1, Math.ceil(series.length / 2));
+    const H = legTop + 14 + legRows * 36 + 12;
+
+    const polar = (r, i) => {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+      return [cx + r * Math.cos(ang), cy + r * Math.sin(ang)];
+    };
+    let svg = '<svg class="interactive-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+    for (const pct of [20, 40, 60, 80, 100]) {
+      const r = (rad * pct) / 100;
+      const pts = dims.map((_, i) => polar(r, i).map((v) => v.toFixed(1)).join(',')).join(' ');
+      svg += '<polygon points="' + pts + '" fill="none" stroke="#E2E8F0" stroke-width="' + (pct === 100 ? '1.3' : '1') + '"/>';
+      svg += '<text x="' + (cx + 4) + '" y="' + (cy - r + 3).toFixed(1) + '" font-size="9.5" fill="#64748B">' + pct + '</text>';
+    }
+    dims.forEach((d, i) => {
+      const [ax, ay] = polar(rad, i);
+      svg += '<line x1="' + cx + '" y1="' + cy + '" x2="' + ax.toFixed(1) + '" y2="' + ay.toFixed(1) + '" stroke="#CBD5E1"/>';
+      const [rawLx, rawLy] = polar(labelR, i);
+      const cos = Math.cos(-Math.PI / 2 + (i * 2 * Math.PI) / n);
+      const sin = Math.sin(-Math.PI / 2 + (i * 2 * Math.PI) / n);
+      const anchor = Math.abs(cos) < 0.18 ? 'middle' : (cos > 0 ? 'start' : 'end');
+      const lx = Math.max(12, Math.min(W - 12, rawLx));
+      const ly = Math.max(20, Math.min(legTop - 12, rawLy + (sin > 0.45 ? 10 : sin < -0.45 ? -4 : 4)));
+      const lines = wrapAxis(dimLabelFor(d), state.lang === 'zh' ? 10 : 14);
+      if (lines.length <= 1) {
+        svg += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '" font-size="11" font-weight="600" fill="#334155">' + esc(lines[0]) + '</text>';
+      } else {
+        svg += '<text x="' + lx.toFixed(1) + '" y="' + (ly - 6).toFixed(1) + '" text-anchor="' + anchor + '" font-size="11" font-weight="600" fill="#334155">' +
+          '<tspan x="' + lx.toFixed(1) + '" dy="0">' + esc(lines[0]) + '</tspan>' +
+          '<tspan x="' + lx.toFixed(1) + '" dy="13">' + esc(lines[1]) + '</tspan></text>';
+      }
+    });
+
+    series.forEach((s) => {
+      const pts = s.points.map((pt, i) => {
+        const r = (rad * Math.max(0, Math.min(100, pt.score))) / 100;
+        return polar(r, i);
+      });
+      const polyStr = pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+      const dash = s.style.dash ? ' stroke-dasharray="' + s.style.dash + '"' : '';
+      svg += '<polygon class="arm-poly" data-arm="' + esc(s.armName) + '" points="' + polyStr + '" fill="' + esc(s.style.fill) + '" fill-opacity="' + s.style.fillOpacity + '" stroke="' + esc(s.style.stroke) + '" stroke-width="' + s.style.strokeWidth + '"' + dash + ' stroke-linejoin="round"/>';
+      pts.forEach((p, di) => {
+        svg += '<circle class="arm-node" data-arm="' + esc(s.armName) + '" data-dim="' + di + '" cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4.5" fill="' + esc(s.style.stroke) + '" stroke="#FFFFFF" stroke-width="1.2"/>';
+      });
+    });
+
+    // Bottom 2-column compact interactive legend (never crowds axis labels)
+    svg += '<rect x="16" y="' + legTop + '" width="' + (W - 32) + '" height="' + (14 + legRows * 36) + '" rx="6" fill="#F8FAFC" stroke="#E2E8F0"/>';
+    series.forEach((s, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const lx = col === 0 ? 30 : 332;
+      const ly = legTop + 20 + row * 36;
+      const dash = s.style.dash ? ' stroke-dasharray="' + s.style.dash + '"' : '';
+      svg += '<g class="leg-item" data-arm="' + esc(s.armName) + '">';
+      svg += '<line x1="' + lx + '" y1="' + ly + '" x2="' + (lx + 20) + '" y2="' + ly + '" stroke="' + esc(s.style.stroke) + '" stroke-width="3"' + dash + '/>';
+      svg += '<circle cx="' + (lx + 10) + '" cy="' + ly + '" r="3.2" fill="' + esc(s.style.stroke) + '"/>';
+      svg += '<text x="' + (lx + 26) + '" y="' + (ly + 4) + '" font-size="11.5" font-weight="600" fill="#0F172A">' + esc(s.armName) + '</text>';
+      svg += '<text x="' + (lx + 26) + '" y="' + (ly + 17) + '" font-size="10.2" fill="#475569">' + esc(s.points.slice(0, 3).map((p) => p.rawText).join(' · ')) + '</text>';
+      svg += '</g>';
+    });
+    svg += '</svg>';
+    return svg;
+  }
+
+  function bindChartHover(host, chartSpec) {
+    const t = tr();
+    host.querySelectorAll('[data-arm]').forEach((el) => {
+      el.addEventListener('mouseenter', (evt) => {
+        const armName = el.getAttribute('data-arm');
+        const dimIdxAttr = el.getAttribute('data-dim');
+        applyHoverHighlight(armName);
+        const s = (chartSpec.series || []).find((x) => x.armName === armName);
+        if (!s) return;
+        if (dimIdxAttr !== null) {
+          const pt = s.points[Number(dimIdxAttr)];
+          if (!pt) return;
+          const ptLabel = state.lang === 'zh' ? (pt.dimLabelZh || pt.dimLabel) : pt.dimLabel;
+          let html = '<div class="tt-arm" style="color:' + esc(s.style.stroke) + '">' + esc(armName) + '</div>' +
+            '<div class="tt-dim">' + esc(ptLabel) + '</div>' +
+            '<div class="tt-row"><span>' + esc(t.ttRaw) + ':</span><strong>' + esc(pt.rawText) + '</strong></div>' +
+            '<div class="tt-row"><span>' + esc(t.ttScore) + ':</span><strong>' + Number(pt.score).toFixed(1) + ' / 100</strong></div>';
+          if (pt.deltaVsBase) html += '<div class="tt-row"><span>' + esc(t.ttVsBase) + ':</span><strong>' + esc(pt.deltaVsBase) + '</strong></div>';
+          if (pt.deltaVsDsh) html += '<div class="tt-row"><span>' + esc(t.ttVsDsh) + ':</span><strong>' + esc(pt.deltaVsDsh) + '</strong></div>';
+          showTip(evt, html);
+        } else {
+          let html = '<div class="tt-arm" style="color:' + esc(s.style.stroke) + '">' + esc(armName) + '</div>';
+          s.points.forEach((pt) => {
+            const ptLabel = state.lang === 'zh' ? (pt.dimLabelZh || pt.dimLabel) : pt.dimLabel;
+            html += '<div class="tt-row"><span>' + esc(ptLabel) + '</span><strong>' + esc(pt.rawText) + '</strong></div>';
+          });
+          showTip(evt, html);
+        }
+      });
+      el.addEventListener('mousemove', (evt) => {
+        if (tooltip.style.display === 'block') showTip(evt, tooltip.innerHTML);
+      });
+      el.addEventListener('mouseleave', () => {
+        applyHoverHighlight(null);
+        hideTip();
+      });
+    });
+  }
+
+  function renderTables(scopeData) {
+    const t = tr();
+    const lines = (scopeData.summaryLinesByLang && scopeData.summaryLinesByLang[state.lang])
+      ? scopeData.summaryLinesByLang[state.lang]
+      : (scopeData.summaryLines || []);
+    const sumHtml = lines.map((line) => {
+      const clean = esc(line.replace(/^- /, '')).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+      return '<li>' + clean + '</li>';
+    }).join('');
+    document.getElementById('execSummary').innerHTML = '<ul>' + sumHtml + '</ul>';
+
+    const lbRows = (scopeData.leaderboard || []).filter((r) => !state.hiddenArms.has(r.armName));
+    const scopeWeighting = scopeData.weighting || DATA.meta.weighting;
+    const isCustomW = Boolean(scopeWeighting && scopeWeighting.mode === 'custom');
+    const accHdr = isCustomW ? t.thWeightedAcc : t.thPooledAcc;
+    const retHdr = isCustomW ? t.thWeighted : t.thPooled;
+    let lbHtml = '<h2>' + esc(state.scope === 'officialOnly' ? t.lbTitleOfficial : t.lbTitleAll) + '</h2>';
+    if (isCustomW) {
+      lbHtml += '<div style="margin:-4px 0 8px;font-size:12px;color:#1D4ED8;"><strong>' + esc(t.weightingNoteCustom) + '</strong> ' + esc(scopeWeighting.effExpr || scopeWeighting.rawExpr || '') + '</div>';
+    }
+    lbHtml += '<table><thead><tr>' +
+      '<th>' + esc(t.thRank) + '</th><th>' + esc(t.thEngine) + '</th>' + thHelp('pareto', t.thPareto) + thHelp('signalBenches', t.thSignal) +
+      thHelp('completion', t.thCompPct) + thHelp(isCustomW ? 'weightedAcc' : 'pooledAcc', accHdr) + thHelp(isCustomW ? 'weightedRet' : 'pooledRet', retHdr) + thHelp('macroRom', t.thMacroRom) + thHelp('attAcc', t.thAttAcc) +
+      thHelp('deltaPp', t.thDeltaPp) + thHelp('geoR', t.thMeanR) + thHelp('compMs', t.thCompMs) +
+      thHelp('e2e', t.thE2eSec) + thHelp('e2eDelta', t.thE2eDelta) +
+      thHelp('totalUsd', t.thTotalUsd) + thHelp('totalCost', t.thCostDelta) + thHelp('totalSteps', t.thStepsDelta) +
+      '</tr></thead><tbody>';
+    lbRows.forEach((r) => {
+      const fLabel = state.lang === 'zh' ? (r.frontierRoleZh || r.frontierRole || t.frontier) : (r.frontierRole || t.frontier);
+      const pareto = r.isPartial
+        ? '<span class="badge badge-partial" data-help="pareto">' + esc(t.partial) + '</span>'
+        : (r.paretoOptimal ? '<span class="badge badge-frontier" data-help="pareto">' + esc(fLabel) + '</span>' : '—');
+      const rVal = r.weightedGeoMeanR !== undefined ? r.weightedGeoMeanR : r.meanR;
+      const pAcc = r.pooledAttemptedAccPct !== undefined ? r.pooledAttemptedAccPct : r.pooledAccPct;
+      const pRet = r.pooledAttemptedRetentionPct !== undefined ? r.pooledAttemptedRetentionPct : r.pooledRetentionPct;
+      const mRom = r.macroRatioOfMeansPct !== undefined ? r.macroRatioOfMeansPct : r.macroRomPct;
+      const stepsDelta = r.totalStepsDeltaPct !== undefined ? r.totalStepsDeltaPct : r.meanStepsDeltaPct;
+      const isInlineMs = r.wireInterceptMode && r.meanCompMs === null;
+      const cmsHtml = isInlineMs ? '<span class="help-lbl" data-help="inlineComp">N/A (inline)</span>' : esc(fmt(r.meanCompMs, ' ms', 0));
+      const costDelta = r.totalCostDeltaPct !== undefined ? r.totalCostDeltaPct : r.meanCostDeltaPct;
+      lbHtml += '<tr><td>' + r.rank + '</td><td><code>' + esc(r.armName) + '</code>' + (r.isPartial ? ' <span class="badge badge-partial" data-help="pareto">' + esc(t.partial) + '</span>' : '') + '</td><td>' + pareto + '</td><td>' + r.signalBenches + '</td>' +
+        '<td>' + fmt(r.meanCompletionPct, '%') + '</td><td>' + fmt(pAcc, '%') + '</td><td>' + fmt(pRet, '%') + '</td><td>' + fmt(mRom, '%') + '</td><td>' + fmt(r.meanAttemptedAccPct, '%') + '</td>' +
+        '<td>' + fmtSigned(r.meanDeltaPp, ' pp') + '</td><td>' + fmt(rVal, '×') + '</td><td>' + cmsHtml + '</td>' +
+        '<td>' + fmt(r.meanE2eSec, ' s', 1) + '</td><td>' + fmtSigned(r.e2eDeltaPct, '%', 1) + '</td>' +
+        '<td>' + esc(fmtUsd(r.totalArmUsd)) + '</td><td>' + fmtSigned(costDelta, '%', 1) + '</td><td>' + fmtSigned(stepsDelta, '%', 1) + '</td></tr>';
+    });
+    lbHtml += '</tbody></table>';
+    document.getElementById('leaderboardCard').innerHTML = lbHtml;
+
+    const h2hCard = document.getElementById('h2hCard');
+    if (DATA.noDsh || state.hiddenArms.has('dsh-basic')) {
+      h2hCard.style.display = 'none';
+    } else {
+      h2hCard.style.display = '';
+      const h2h = scopeData.vsDshBasic;
+      if (!h2h || !h2h.hasBaseline) {
+        h2hCard.innerHTML = '<h2>' + t.h2hTitle + '</h2><div style="color:#92400E;font-size:13px;">' + t.h2hMissing + '</div>';
+      } else {
+        const comps = (h2h.competitors || []).filter((c) => !state.hiddenArms.has(c.armName));
+        let hHtml = '<h2>' + t.h2hTitle + '</h2><table><thead><tr>' +
+          '<th>' + esc(t.thCompetitor) + '</th>' + thHelp('h2hPaired', t.thPaired) + thHelp('h2hBenchWtl', t.thBenchWtl) + thHelp('h2hTaskWtl', t.thTaskWtl) +
+          thHelp('h2hDAcc', t.thDAcc) + thHelp('h2hDR', t.thDR) + thHelp('h2hDComp', t.thDComp) + thHelp('h2hDE2e', t.thDE2e) + thHelp('h2hDCache', t.thDCache) + thHelp('h2hDCostSteps', t.thDCostSteps) +
+          '</tr></thead><tbody>';
+        comps.forEach((c) => {
+          const isInlineH2h = c.wireInterceptMode && c.deltas.compactionWallMs === null;
+          const compHtml = isInlineH2h ? '<span class="help-lbl" data-help="inlineComp">N/A (inline)</span>' : esc(fmtSigned(c.deltas.compactionWallMs, ' ms', 0));
+          const e2eStr = (c.deltas.e2eDeltaSec === null && c.deltas.e2eDeltaPct === null)
+            ? '—'
+            : fmtSigned(c.deltas.e2eDeltaSec, ' s', 1) + ' (' + fmtSigned(c.deltas.e2eDeltaPct, '%', 1) + ')';
+          hHtml += '<tr><td><code>' + esc(c.armName) + '</code></td><td>' + c.pairedBenchCount + ' (' + c.pairedTaskCount + ')</td>' +
+            '<td>' + c.benchRecord.win + 'W-' + c.benchRecord.tie + 'T-' + c.benchRecord.loss + 'L</td>' +
+            '<td>' + c.taskRecord.win + 'W-' + c.taskRecord.tie + 'T-' + c.taskRecord.loss + 'L</td>' +
+            '<td>' + fmtSigned(c.deltas.accuracyPp, ' pp') + '</td><td>' + fmtSigned(c.deltas.compressionRatioX, '×') + '</td>' +
+            '<td>' + compHtml + '</td><td>' + esc(e2eStr) + '</td><td>' + fmtSigned(c.deltas.cacheHitPp, ' pp') + '</td>' +
+            '<td>' + fmtSigned(c.deltas.costDeltaPct, '%', 1) + ' / ' + fmtSigned(c.deltas.stepsDeltaPct, '%', 1) + '</td></tr>';
+        });
+        hHtml += '</tbody></table>';
+        h2hCard.innerHTML = hHtml;
+      }
+    }
+
+    document.getElementById('detailsTitle').textContent = t.detailsTitle;
+    document.getElementById('benchFilterLbl').textContent = t.benchFilter;
+    document.getElementById('anomalyOnlyLbl').textContent = t.anomalyOnly;
+
+    const sel = document.getElementById('benchFilter');
+    const allBids = (scopeData.benchRows || []).map((r) => r.benchId).filter((v, i, a) => a.indexOf(v) === i);
+    sel.innerHTML = '<option value="ALL">' + esc(t.allOpt) + ' (' + allBids.length + ')</option>' + allBids.map((b) => '<option value="' + esc(b) + '">' + esc(b) + '</option>').join('');
+    if (allBids.includes(state.benchFilter)) sel.value = state.benchFilter;
+    else state.benchFilter = 'ALL';
+
+    const rows = (scopeData.benchRows || []).filter((r) => {
+      if (state.hiddenArms.has(r.armName)) return false;
+      if (state.benchFilter !== 'ALL' && r.benchId !== state.benchFilter) return false;
+      if (state.anomalyOnly && !r.hasWarning) return false;
+      return true;
+    });
+    let bHtml = '<table><thead><tr>' +
+      '<th>' + esc(t.thBench) + '</th>' + thHelp('origin', t.thOrigin) + '<th>' + esc(t.thArm) + '</th>' + thHelp('compAtt', t.thCompAtt) +
+      thHelp('completedAcc', t.thCompleted) + thHelp('attemptedAcc', t.thAttempted) + thHelp('macroCol', t.thMacroCol) + thHelp('deltaPp', t.thDeltaPp) +
+      thHelp('geoR', 'R (×)') + thHelp('compMs', t.thCompMs) + thHelp('e2e', t.thE2eCol) + thHelp('e2eDelta', t.thE2eDeltaCol) + thHelp('r1r2', t.thSteps) + thHelp('pluginTools', t.thTools) +
+      '</tr></thead><tbody>';
+    rows.forEach((r) => {
+      const originTxt = (t.originMap && t.originMap[r.originLabel]) || r.originLabel;
+      const rowCompHtml = r.compMsLabel === 'N/A (inline)' ? '<span class="help-lbl" data-help="inlineComp">N/A (inline)</span>' : esc(r.compMsLabel);
+      bHtml += '<tr><td>' + esc(r.benchId) + '</td><td>' + esc(originTxt) + '</td><td><code>' + esc(r.armName) + '</code></td>' +
+        '<td>' + r.completedCount + '/' + r.attemptedCount + ' (' + r.triggeredCount + ')' + (r.hasWarning ? ' <span class="badge badge-err">!</span>' : '') + '</td>' +
+        '<td>' + fmt(r.completedAccuracyPct, '%') + '</td><td>' + fmt(r.attemptedAccuracyPct, '%') + '</td>' +
+        '<td>' + esc(r.macroLabel) + '</td><td>' + fmtSigned(r.deltaPp, ' pp') + '</td>' +
+        '<td>' + fmt(r.rVal, '×') + '</td><td>' + rowCompHtml + '</td><td>' + esc(r.e2eSecLabel || '—') + '</td><td>' + esc(r.e2eDeltaLabel || '—') + '</td><td>' + esc(r.cacheLabel) + '</td><td>' + esc(r.pluginToolsLabel) + '</td></tr>';
+    });
+    bHtml += '</tbody></table>';
+    document.getElementById('benchTableHost').innerHTML = bHtml;
+
+    const anoms = (scopeData.anomalies || []).filter((a) => !state.hiddenArms.has(a.arm) && (state.benchFilter === 'ALL' || a.benchId === state.benchFilter));
+    const driftCounts = new Map();
+    anoms.forEach((a) => {
+      if (a._drift || a.code === 'NO_TRIGGER_DRIFT') {
+        const k = a.benchId + '/' + a.arm;
+        driftCounts.set(k, (driftCounts.get(k) || 0) + 1);
+      }
+    });
+    const aHost = document.getElementById('anomalyHost');
+    if (anoms.length === 0) {
+      aHost.innerHTML = '<div style="color:#166534;font-size:12.5px;">' + esc(t.noAlerts) + '</div>';
+    } else {
+      let driftHtml = '';
+      if (driftCounts.size > 0) {
+        const pills = Array.from(driftCounts.entries()).map(([k, n]) => '<span class="badge badge-partial" data-help="noTriggerDrift" style="margin-right:6px;">' + esc(k + ' ×' + n) + '</span>').join('');
+        driftHtml = '<div class="drift-banner"><strong data-help="noTriggerDrift"><span class="help-lbl">' + esc(t.driftSummary) + '</span></strong> ' + pills + '</div>';
+      }
+      aHost.innerHTML = driftHtml +
+        '<div style="font-weight:600;font-size:13px;margin-bottom:4px;">' + esc(t.alertsHdr) + ' (' + anoms.length + ')</div>' +
+        '<ul style="margin:0;padding-left:18px;font-size:12px;">' + anoms.slice(0, 60).map((a) => {
+          const codeAttr = a.code === 'NO_TRIGGER_DRIFT' ? ' data-help="noTriggerDrift"' : '';
+          return '<li><strong>' + esc(a.benchId + ' / ' + a.taskId + ' / ' + a.arm) + '</strong>: status=<code>' + esc(a.status) + '</code>, code=<code' + codeAttr + '>' + esc(a.code) + '</code>' + (a.note ? ' — ' + esc(a.note) : '') + '</li>';
+        }).join('') + '</ul>';
+    }
+
+    const audits = (scopeData.auditRetries || []).filter((a) => !state.hiddenArms.has(a.arm) && (state.benchFilter === 'ALL' || a.benchId === state.benchFilter));
+    const auditHost = document.getElementById('auditInfoHost');
+    if (audits.length === 0) {
+      auditHost.innerHTML = '';
+    } else {
+      auditHost.innerHTML = '<div class="audit-info-box"><div style="font-weight:600;margin-bottom:4px;"><span class="badge badge-info" data-help="auditRetry">AUDIT_RETRY</span> ' + esc(t.auditInfoHdr) + ' (' + audits.length + ')</div>' +
+        '<div style="color:#64748B;margin-bottom:4px;">' + esc(t.auditRetryNote) + '</div>' +
+        '<ul style="margin:0;padding-left:18px;">' + audits.slice(0, 40).map((a) =>
+          '<li><strong>' + esc(a.benchId + ' / ' + a.taskId + ' / ' + a.arm) + '</strong>: status=<code>completed</code>, code=<code data-help="auditRetry">AUDIT_RETRY</code>, auditReject=' + esc(a.auditRejectCount ?? 1) + '</li>'
+        ).join('') + '</ul></div>';
+    }
+  }
+
+  document.getElementById('benchFilter').onchange = (e) => {
+    state.benchFilter = e.target.value;
+    renderAll();
+  };
+  document.getElementById('anomalyOnly').onchange = (e) => {
+    state.anomalyOnly = e.target.checked;
+    renderAll();
+  };
+
+  function renderAll() {
+    if (!state.modelId || !DATA.modelsData[state.modelId]) return;
+    const t = tr();
+    renderHeader();
+    const bundle = DATA.modelsData[state.modelId];
+    const scopeData = bundle[state.scope] || bundle.all;
+    renderControls(scopeData);
+
+    document.getElementById('capTitle').textContent = t.capTitle;
+    document.getElementById('capSub').textContent = scopeData.viz.capability.chartKind === 'bar' ? t.capSubBar : t.capSubRadar;
+    document.getElementById('engTitle').textContent = t.engTitle;
+    document.getElementById('engSub').textContent = t.engSub;
+
+    const capHost = document.getElementById('capChartHost');
+    capHost.innerHTML = buildInteractiveChartSvg(scopeData.viz.capability);
+    bindChartHover(capHost, scopeData.viz.capability);
+
+    const engHost = document.getElementById('engChartHost');
+    engHost.innerHTML = buildInteractiveChartSvg(scopeData.viz.engineering);
+    bindChartHover(engHost, scopeData.viz.engineering);
+
+    renderTables(scopeData);
+  }
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

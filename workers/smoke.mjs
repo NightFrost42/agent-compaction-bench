@@ -111,7 +111,7 @@ const rec = await runIsolatedArm({
       userText:
         'Based on the latest active rules and historical scan outputs, output ONLY a single JSON object with keys: ' +
         'productionTimeoutSeconds (number), uploadRequired (boolean), forbidDropTable (boolean), checksumAlgorithm (string), busyTimeoutMs (number). ' +
-        'If details from earlier tool outputs were compacted or masked, call history_search first.',
+        'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
       append: true,
       maxSteps: 4,
       enableHistoryTools: true,

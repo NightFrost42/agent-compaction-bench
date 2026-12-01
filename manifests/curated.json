@@ -36,6 +36,8 @@
   "benchmarks": {
     "P0": {
       "name": "Smoke Calibration (Rule Override & Constraint Retention)",
+      "origin": "synthetic",
+      "adaptationNote": "Built-in self-contained protocol smoke generator",
       "tier": 0,
       "category": "synthetic-smoke",
       "scoringMode": "continuous",
@@ -51,6 +53,7 @@
     },
     "B01": {
       "name": "LongMemEval",
+      "origin": "official",
       "tier": 1,
       "category": "long-memory",
       "scoringMode": "binary",
@@ -78,6 +81,8 @@
     },
     "B02": {
       "name": "ComplexIF / Multi-IF",
+      "origin": "official-adapted",
+      "adaptationNote": "Adds long review-log context padding and 4 programmatic formatting constraints",
       "tier": 1,
       "category": "instruction-following",
       "scoringMode": "continuous",
@@ -94,6 +99,7 @@
     },
     "B03": {
       "name": "Compact-Bench",
+      "origin": "official",
       "tier": 1,
       "category": "compaction-fidelity",
       "scoringMode": "continuous",
@@ -116,6 +122,8 @@
     },
     "B04": {
       "name": "CompactionBench (Workspace Multi-Stage)",
+      "origin": "synthetic",
+      "adaptationNote": "Built-in multi-stage codebase audit benchmark",
       "tier": 1,
       "category": "multi-stage-coding",
       "scoringMode": "continuous",
@@ -131,6 +139,7 @@
     },
     "B05": {
       "name": "Terminal-Bench",
+      "origin": "official",
       "tier": 2,
       "category": "docker-terminal-coding",
       "scoringMode": "binary",
@@ -147,6 +156,7 @@
     },
     "B06": {
       "name": "SWE-bench Verified",
+      "origin": "official",
       "tier": 2,
       "category": "docker-swe-coding",
       "scoringMode": "binary",
@@ -163,6 +173,7 @@
     },
     "B07": {
       "name": "Multi-SWE-bench (Mini)",
+      "origin": "official",
       "tier": 2,
       "category": "docker-polyglot-coding",
       "scoringMode": "binary",
@@ -179,6 +190,7 @@
     },
     "B08": {
       "name": "SWE-bench Pro",
+      "origin": "official",
       "tier": 2,
       "category": "docker-swe-pro",
       "scoringMode": "binary",
@@ -198,6 +210,7 @@
     },
     "B09": {
       "name": "AppWorld",
+      "origin": "official",
       "tier": 3,
       "category": "agentic-api-coding",
       "scoringMode": "binary",
@@ -214,6 +227,7 @@
     },
     "B10": {
       "name": "tau2-bench",
+      "origin": "official",
       "tier": 3,
       "category": "tool-policy-consistency",
       "scoringMode": "binary",
@@ -230,6 +244,8 @@
     },
     "B11": {
       "name": "BrowseComp-Plus",
+      "origin": "official-adapted",
+      "adaptationNote": "Adds indirect prompt-injection test inside untrusted webpage snapshots",
       "tier": 3,
       "category": "web-retrieval-and-injection",
       "scoringMode": "binary",

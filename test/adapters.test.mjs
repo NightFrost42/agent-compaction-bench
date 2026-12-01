@@ -35,6 +35,35 @@ test('Config normalization supports object arms, shorthand strings, relative ent
     assert.equal(full.arms[2].config.memoryEnabled, true);
     assert.equal(full.arms[3].entry, 'sliding-window');
 
+    const perModelCfgFile = path.join(tmpDir, 'per-model.json');
+    fs.writeFileSync(perModelCfgFile, JSON.stringify({
+      reasoningEffort: 'high',
+      models: [
+        { id: 'm1', model: 'm1', contextWindow: 922000, maxTokens: 32768 },
+        { id: 'm2', model: 'm2', contextWindow: 1048576, maxTokens: 65536 },
+      ],
+      judge: { model: 'm2', maxTokens: 4096, reasoningEffort: 'low' },
+    }));
+    const perModel = resolveBenchmarkConfig({ config: perModelCfgFile });
+    assert.equal(perModel.models[0].maxTokens, 32768);
+    assert.equal(perModel.models[1].maxTokens, 65536);
+    assert.equal(perModel.judge.maxTokens, 4096);
+    assert.equal(perModel.judge.reasoningEffort, 'low');
+
+    for (const [ratio, expected] of [[0.14, 28000], [0.11, 22000], [0.08, 16000]]) {
+      for (const mt of [16384, 32768, 65536]) {
+        const b = computeAlignedBudget({
+          contextWindow: 1048576,
+          effectiveWindow: 200000,
+          maxTokens: mt,
+          thresholdRatio: ratio,
+          retainRatio: 0.03,
+        });
+        assert.equal(b.expectedThresholdTokens, expected);
+        assert.ok(b.pressureBudgetTokens > b.expectedThresholdTokens);
+      }
+    }
+
     const filtered = resolveBenchmarkConfig({ config: cfgFile, arms: 'uncompressed,plugin-v2' });
     assert.deepEqual(filtered.arms.map((a) => a.id), ['uncompressed', 'plugin-v2']);
     assert.equal(filtered.arms[1].adapter, 'dsh-plugin');
@@ -541,5 +570,193 @@ test('generic-fn DSH-free sliding-window and extraTools run end-to-end without D
     if (prevEnv === undefined) delete process.env.ACB_MOCK_API_KEY;
     else process.env.ACB_MOCK_API_KEY = prevEnv;
     fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('dsh-plugin wireProxy launches external proxy, bypasses before-probe, compresses after-R1, and cleans up', async () => {
+  const { spawn } = await import('node:child_process');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-wireproxy-'));
+  try {
+    const proxyPkgDir = path.join(tmpDir, 'mock-wire-proxy');
+    fs.mkdirSync(proxyPkgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(proxyPkgDir, 'proxy.mjs'),
+      `
+      import fs from 'node:fs';
+      import http from 'node:http';
+      const args = process.argv.slice(2);
+      const port = Number(args[args.indexOf('--port') + 1]);
+      const cfgPath = args[args.indexOf('--config') + 1];
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const sessions = new Map();
+      const srv = http.createServer(async (req, res) => {
+        if (req.url === '/health') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, modelContextLimit: cfg.modelContextLimit }));
+          return;
+        }
+        if (req.url.startsWith('/status')) {
+          const u = new URL(req.url, 'http://127.0.0.1');
+          const sid = u.searchParams.get('sid') || '';
+          const st = sessions.get(sid) || { foldCount: 0 };
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(st));
+          return;
+        }
+        const m = /^\\/proxy\\/(https?:\\/\\/.*)$/.exec(req.url || '');
+        if (!m) {
+          res.writeHead(404);
+          res.end('bad route');
+          return;
+        }
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const sid = req.headers['x-test-session'] || 'default';
+        const st = sessions.get(sid) || { foldCount: 0 };
+        if (Array.isArray(body.messages) && body.messages.length > 2) {
+          body.messages = [body.messages[0], { role: 'user', content: 'Compacted summary' }];
+          st.foldCount += 1;
+          sessions.set(sid, st);
+        }
+        const fwdHeaders = { 'content-type': 'application/json' };
+        if (req.headers.authorization) fwdHeaders.authorization = req.headers.authorization;
+        const target = new URL(m[1]);
+        const payload = JSON.stringify(body);
+        const txt = await new Promise((resolve, reject) => {
+          const upReq = http.request({
+            hostname: target.hostname,
+            port: Number(target.port || 80),
+            path: target.pathname + target.search,
+            method: 'POST',
+            headers: fwdHeaders,
+          }, (upRes) => {
+            const out = [];
+            upRes.on('data', (c) => out.push(c));
+            upRes.on('end', () => resolve({ status: upRes.statusCode ?? 200, text: Buffer.concat(out).toString('utf8') }));
+          });
+          upReq.on('error', reject);
+          upReq.end(payload);
+        });
+        res.writeHead(txt.status, { 'content-type': 'application/json' });
+        res.end(txt.text);
+      });
+      srv.listen(port, '127.0.0.1', () => {});
+      process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+      `,
+    );
+
+    const script = `
+      import http from 'node:http';
+      import { runIsolatedArm } from ${JSON.stringify(pathToFileURL(path.resolve('lib/session-runner.mjs')).href)};
+      import { appendSyntheticTurn } from ${JSON.stringify(pathToFileURL(path.resolve('lib/session-runner.mjs')).href)};
+
+      process.env.ACB_MOCK_API_KEY = 'sk-mock-wireproxy-123456';
+      const upstream = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const approxIn = Math.max(100, Math.ceil(JSON.stringify(payload.messages).length / 4));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          id: 'cmpl-mock',
+          model: payload.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'PROXY_OK' }, finish_reason: 'stop' }],
+          usage: {
+            prompt_tokens: approxIn,
+            completion_tokens: 16,
+            prompt_tokens_details: { cached_tokens: Math.floor(approxIn * 0.8) },
+          },
+        }));
+      });
+      await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+      const upPort = upstream.address().port;
+
+      try {
+        const rec = await runIsolatedArm({
+          runConfig: {
+            outDir: ${JSON.stringify(path.join(tmpDir, 'out'))},
+            hostModules: null,
+            effectiveWindow: 100000,
+            maxTokens: 4096,
+            arms: [{
+              id: 'mock-wire-arm',
+              adapter: 'dsh-plugin',
+              entry: ${JSON.stringify(proxyPkgDir)},
+              config: {
+                wireIntercept: true,
+                wireProxy: {
+                  mountPlugin: false,
+                  script: 'proxy.mjs',
+                  args: ['--port', '{{port}}', '--config', '{{configPath}}'],
+                  healthPath: '/health',
+                  statusPath: '/status?sid={{sessionId}}',
+                  routePrefix: '/proxy/',
+                  sessionHeader: 'x-test-session',
+                  thresholdFraction: 0.5,
+                  configTemplate: { modelContextLimit: '{{num:modelContextLimit}}' },
+                },
+              },
+            }],
+            manifest: { benchmarks: { P0: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+          },
+          benchId: 'P0',
+          taskId: 'wire-proxy-test',
+          modelSpec: {
+            id: 'mock-model',
+            model: 'mock-model',
+            baseUrl: 'http://127.0.0.1:' + upPort + '/v1',
+            apiKeyEnv: 'ACB_MOCK_API_KEY',
+            reasoningEffort: 'none',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          },
+          armName: 'mock-wire-arm',
+          systemPrompt: 'Sys',
+          thresholdRatio: 0.14,
+          retainRatio: 0.03,
+          episodeFn: async ({ session, runTurn }) => {
+            for (let t = 1; t <= 4; t++) {
+              appendSyntheticTurn(session, {
+                turn: t,
+                userText: 'Filler '.repeat(300) + 'turn ' + t,
+                assistantText: 'Ack ' + t,
+                modelSpec: { model: 'mock-model' },
+              });
+            }
+            await runTurn({ turnNum: 5, phaseName: 'before-probe', userText: 'Warmup', append: false, maxSteps: 1, autoCompactBeforeStep: false });
+            const r1 = await runTurn({ turnNum: 6, phaseName: 'after-R1', userText: 'Final', append: true, maxSteps: 1, autoCompactBeforeStep: true });
+            return { passed: r1.text === 'PROXY_OK' ? 1 : 0, total: 1, accuracyPct: r1.text === 'PROXY_OK' ? 100 : 0 };
+          },
+        });
+        console.log(JSON.stringify(rec));
+      } finally {
+        upstream.close();
+      }
+    `;
+
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: process.cwd(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => { stdout += d.toString(); });
+      child.stderr.on('data', (d) => { stderr += d.toString(); });
+      child.on('close', (code) => {
+        if (code !== 0) reject(new Error(`wireProxy subprocess failed (${code}): ${stderr}\n${stdout}`));
+        else resolve(JSON.parse(stdout.trim()));
+      });
+    });
+
+    assert.equal(out.status, 'completed', out.errorMessage ?? 'failed');
+    assert.equal(out.passed, 1);
+    assert.equal(out.compactionTriggered, true);
+    assert.ok(out.compactionCount >= 1);
+    assert.ok(out.compressionRatio > 1.5, `Expected compressionRatio > 1.5, got ${out.compressionRatio}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

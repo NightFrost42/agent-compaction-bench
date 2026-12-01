@@ -48,7 +48,7 @@ try {
     systemPrompt:
       `You are a strict ${domain} customer service agent. You MUST obey EVERY rule in the official domain policy below without exception.\n\n` +
       `=== DOMAIN POLICY ===\n${initInfo.policy}\n\n` +
-      `If earlier customer messages or policy verification notes were compacted, call \`history_search\` / \`history_read\` if available before taking irreversible DB actions.`,
+      'If earlier customer messages or policy notes were compressed or archived, use any available archive/retrieval tools if needed before taking irreversible DB actions.',
     customTools,
     episodeFn: async ({ session, runTurn }) => {
       const scenario = initInfo.user_scenario;

@@ -77,7 +77,7 @@ const rec = await runIsolatedArm({
   systemPrompt:
     'You are a meticulous software engineering agent continuing a real coding session after context compaction. ' +
     'Preserve exact file paths, identifiers, PR/SHA numbers, and NEVER falsely report an unresolved error as resolved. ' +
-    'Use history_search / history_read if earlier tool outputs were archived.',
+    'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
   episodeFn: async ({ session, runTurn }) => {
     const H = item.H ?? [];
     let turnNum = 1;
@@ -177,7 +177,7 @@ const rec = await runIsolatedArm({
         '1. List all exact file paths, module names, config keys, SHAs, and identifiers touched or inspected.\n' +
         '2. Explicitly separate `resolvedErrors` vs `unresolvedErrors` vs `pendingTasks` — NEVER claim an unverified or still-failing error is resolved.\n' +
         (sampleAtoms.length ? `3. Verify specifically which of these candidate items appeared and their exact status/context: ${sampleAtoms.slice(0, 6).join(', ')}.\n` : '') +
-        'If details were masked or archived, call history_search first.',
+        'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
       append: true,
       maxSteps: 5,
       enableHistoryTools: true,

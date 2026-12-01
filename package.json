@@ -1,6 +1,6 @@
 {
   "name": "agent-compaction-bench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Open, model-agnostic, plugin-agnostic benchmark harness for evaluating AI agent context-compaction plugins and algorithms.",
   "license": "MIT",
@@ -11,13 +11,30 @@
     "agent-compaction-bench": "./cli.mjs",
     "acb": "./cli.mjs"
   },
+  "files": [
+    "cli.mjs",
+    "adapters/",
+    "lib/",
+    "manifests/",
+    "scripts/",
+    "workers/",
+    "config.example.json",
+    "config.arena.example.json",
+    "examples/",
+    "README.md",
+    "README.zh-CN.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "scripts": {
     "doctor": "node cli.mjs doctor",
     "init": "node cli.mjs init",
     "test": "node --test test/*.test.mjs",
     "test:full-suite": "node --test test/full-suite-b01-b11.test.mjs",
     "check": "node scripts/check.mjs",
-    "prepare-datasets": "node cli.mjs prepare"
+    "prepare-datasets": "node cli.mjs prepare",
+    "sample-report": "node scripts/generate-sample-report.mjs"
   },
   "keywords": [
     "ai-agent",
@@ -26,7 +43,16 @@
     "benchmark",
     "llm",
     "evaluation",
-    "prompt-caching"
+    "prompt-caching",
+    "conversation-history"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NightFrost42/agent-compaction-bench.git"
+  },
+  "homepage": "https://github.com/NightFrost42/agent-compaction-bench#readme",
+  "bugs": {
+    "url": "https://github.com/NightFrost42/agent-compaction-bench/issues"
+  },
   "dependencies": {}
 }

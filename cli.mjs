@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { aggregateBillingEvents, materializeBilling, readBillingEvents } from './lib/billing.mjs';
 import {
   BENCHMARKS_ROOT,
   loadCuratedManifest,
+  parseWeightsSpec,
   resolveBenchmarkConfig,
   resolveHostModules,
   tryResolveHostModules,
@@ -14,6 +16,7 @@ import { formatDoctorReport, runDoctor } from './lib/doctor.mjs';
 import { atomicWriteFileSync } from './lib/file-lock.mjs';
 import { runInit } from './lib/init.mjs';
 import { generateReport } from './lib/report.mjs';
+import { buildPreflightPlan, formatPreflightPlan } from './lib/preflight.mjs';
 import { selectTaskIds } from './lib/sampling.mjs';
 import { runConcurrentJobs } from './lib/scheduler.mjs';
 import { loadCompletedKeys } from './lib/session-runner.mjs';
@@ -55,6 +58,14 @@ function parseCli(argv = process.argv.slice(2)) {
   const flags = {};
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
+    if (a === '-y') {
+      flags.yes = true;
+      continue;
+    }
+    if (a === '-h') {
+      flags.h = true;
+      continue;
+    }
     if (a.startsWith('--')) {
       const k = a.slice(2);
       const next = rest[i + 1];
@@ -75,11 +86,11 @@ function printHelp() {
 Usage:
   node cli.mjs doctor [--cache-dir <dir>] [--host-modules <dir>] [--json]
   node cli.mjs init [--type dsh-plugin|generic-fn] [--entry <path>] [--no-dsh] [--out-dir <dir>] [--force]
-  node cli.mjs prepare [options]
+  node cli.mjs prepare [--profile <smoke|core|quick|b01-b11|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--cache-dir <dir>]
   node cli.mjs run [options]
-  node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>]
-  node cli.mjs report --run-dir <dir> [--out-dir <dir>]
-  node cli.mjs replay --from <resultsDir> [--ledger <billing.json>] [--out <outDir>]
+  node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
+  node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
+  node cli.mjs replay --from <resultsDir> [--ledger <billing.json>] [--out <outDir>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
 
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
@@ -89,7 +100,19 @@ Run Options:
   --no-dsh                           Pure-algorithm mode without DSH (defaults arms to uncompressed,sliding-window; skips vs dsh-basic table)
   --reasoning-effort <lvl>           low | medium | high | none (default: high)
   --concurrency <1..4>               Controlled parallel workers (default: 2)
+  --job-retries <0..5>               Requeue transient upstream job failures to tail (default: 2)
+  --lang <en|zh>                     Report output, preflight & default HTML language (default: en)
+  --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5)
   --budget-usd <num>                 Optional hard budget cap in USD (90% soft / 97.5% hard stop)
+  --dry-run                          Show Storage & API Cost Preflight only and exit (zero downloads, zero API spend)
+  -y, --yes                          Skip interactive confirmation prompt and auto-prepare missing datasets/envs
+  --no-auto-prepare                  Do not auto-download/prepare missing datasets; fail with manual "prepare" command
+
+Mirrors (Optional env vars):
+  HF_ENDPOINT                        HuggingFace mirror (e.g. https://hf-mirror.com)
+  HF_DATASETS_SERVER                 datasets-server mirror override
+  PIP_INDEX_URL                      PyPI mirror for B09/B10 Python venv setup
+  GITHUB_MIRROR                      Optional GitHub URL prefix mirror for B05/B10 clones
 
 Model A (Primary):
   --base-url <url>                   OpenAI-compatible base URL (default: https://api.openai.com/v1)
@@ -107,6 +130,7 @@ Sampling & Datasets:
   --sampling <curated|random|custom> Sampling mode (default: curated)
   --seed <int>                       PRNG seed for --sampling random (default: 42)
   --limit <int>                      Max tasks per benchmark
+  --bench-limits <csv>               Per-benchmark task count overrides (e.g. B01:6,B06:4; overrides --limit)
   --tasks <csv>                      Explicit task IDs for --sampling custom
   --cache-dir <dir>                  Dataset/venv cache directory (default: .cache)
   --out-dir <dir>                    Run output directory (default: runs/run-<ts>)
@@ -202,26 +226,7 @@ function adaptLedgerToBillingSummary(ledgerPath, fallbackEventsDir = null) {
   return null;
 }
 
-async function cmdRun(flags) {
-  const manifest = loadCuratedManifest();
-  const runConfig = resolveBenchmarkConfig(flags, manifest);
-  if (runConfig.models.length === 0) {
-    throw new Error('At least one model is required. Pass --model <name> or configure `models` in --config.');
-  }
-
-  const needsDshHost = !runConfig.noDsh && runConfig.arms.some(
-    (a) => a.adapter === 'dsh-basic' || (a.adapter === 'dsh-plugin' && !a.config?.standaloneHost),
-  );
-  runConfig.hostModules = runConfig.noDsh
-    ? null
-    : needsDshHost
-      ? resolveHostModules(runConfig.hostModules)
-      : tryResolveHostModules(runConfig.hostModules);
-
-  fs.mkdirSync(runConfig.outDir, { recursive: true });
-  fs.mkdirSync(path.join(runConfig.outDir, 'results'), { recursive: true });
-  fs.mkdirSync(path.join(runConfig.outDir, 'scratch'), { recursive: true });
-
+function buildSamplingAndJobs(runConfig, manifest) {
   const samplingMap = {};
   const allJobs = [];
   for (const bid of runConfig.benchmarks) {
@@ -232,6 +237,7 @@ async function cmdRun(flags) {
       mode: runConfig.sampling.mode,
       seed: runConfig.sampling.seed,
       limit: runConfig.sampling.limit,
+      benchLimits: runConfig.sampling.benchLimits ?? runConfig.benchLimits ?? null,
       customTasks: runConfig.sampling.customTasks,
       manifest,
       profile: runConfig.profile,
@@ -261,6 +267,91 @@ async function cmdRun(flags) {
       }
     }
   }
+  return { samplingMap, allJobs };
+}
+
+async function cmdRun(flags) {
+  const manifest = loadCuratedManifest();
+  const runConfig = resolveBenchmarkConfig(flags, manifest);
+  if (runConfig.models.length === 0) {
+    throw new Error('At least one model is required. Pass --model <name> or configure `models` in --config.');
+  }
+
+  const dryRun = Boolean(flags['dry-run']);
+  const autoYes = Boolean(flags.yes || flags.y);
+  const noAutoPrepare = Boolean(flags['no-auto-prepare']);
+  const needsDshHost = !runConfig.noDsh && runConfig.arms.some(
+    (a) => a.adapter === 'dsh-basic' || (a.adapter === 'dsh-plugin' && !a.config?.standaloneHost),
+  );
+  runConfig.hostModules = (runConfig.noDsh || dryRun)
+    ? tryResolveHostModules(runConfig.hostModules)
+    : needsDshHost
+      ? resolveHostModules(runConfig.hostModules)
+      : tryResolveHostModules(runConfig.hostModules);
+
+  const completedKeys = new Set();
+  const preExistingResultsDir = path.join(runConfig.outDir, 'results');
+  if (fs.existsSync(preExistingResultsDir)) {
+    for (const bid of runConfig.benchmarks) {
+      for (const [k] of loadCompletedKeys(preExistingResultsDir, bid)) {
+        completedKeys.add(`${bid}::${k}`);
+      }
+    }
+  }
+
+  let { samplingMap, allJobs } = buildSamplingAndJobs(runConfig, manifest);
+  const plan = buildPreflightPlan({ runConfig, manifest, samplingMap, completedKeys });
+  console.log(formatPreflightPlan(plan, { lang: runConfig.lang }));
+
+  if (dryRun) {
+    console.log(runConfig.lang === 'zh'
+      ? '[DRY-RUN] 预检完成；未执行任何下载或 API 调用。'
+      : '[DRY-RUN] Preflight complete; zero files downloaded and zero API calls made.');
+    return;
+  }
+
+  if (plan.blockers.length > 0) {
+    const msgs = plan.blockers.map((b) => (runConfig.lang === 'zh' ? b.messageZh : b.messageEn));
+    throw new Error(`PREFLIGHT_BLOCKED: ${msgs.join(' | ')}`);
+  }
+
+  if (plan.missingItems.length > 0) {
+    const manualCmd = `node cli.mjs prepare --benchmarks ${plan.missingBenchIds.join(',')} --cache-dir "${runConfig.cacheDir}"${plan.needsDocker ? ' --pull-docker' : ''}`;
+    if (noAutoPrepare) {
+      throw new Error(`MISSING_DATASETS_OR_ENV (--no-auto-prepare): run \`${manualCmd}\` first.`);
+    }
+    if (process.stdin.isTTY && process.stdout.isTTY && !autoYes) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const q = runConfig.lang === 'zh'
+          ? `\n检测到缺失项（预计新增磁盘 ${(plan.estimatedNewDiskMb / 1024).toFixed(2)} GB，预估 API 费用见上），是否继续自动准备并开始评测？[y/N] `
+          : `\nMissing datasets/envs detected (+${(plan.estimatedNewDiskMb / 1024).toFixed(2)} GB disk). Proceed with auto-prepare & benchmark run? [y/N] `;
+        const ans = (await rl.question(q)).trim().toLowerCase();
+        if (ans !== 'y' && ans !== 'yes') {
+          console.log(runConfig.lang === 'zh' ? '[CANCELLED] 已取消运行。' : '[CANCELLED] Run aborted before preparation.');
+          return;
+        }
+      } finally {
+        rl.close();
+      }
+    }
+    console.log(runConfig.lang === 'zh'
+      ? `[AUTO-PREPARE] 正在自动准备缺失项: ${plan.missingBenchIds.join(', ')}...`
+      : `[AUTO-PREPARE] Preparing missing benchmarks/environments: ${plan.missingBenchIds.join(', ')}...`);
+    await prepareDatasets({
+      benchmarks: plan.missingBenchIds.join(','),
+      cacheDir: runConfig.cacheDir,
+      pullDocker: plan.needsDocker,
+      setupPython: plan.needsPython,
+      buildB05: plan.missingBenchIds.includes('B05'),
+      taskIdsByBench: plan.selectedTaskIdsByBench,
+    });
+    ({ samplingMap, allJobs } = buildSamplingAndJobs(runConfig, manifest));
+  }
+
+  fs.mkdirSync(runConfig.outDir, { recursive: true });
+  fs.mkdirSync(path.join(runConfig.outDir, 'results'), { recursive: true });
+  fs.mkdirSync(path.join(runConfig.outDir, 'scratch'), { recursive: true });
 
   runConfig.samplingMap = samplingMap;
   const configFilePath = path.join(runConfig.outDir, 'resolved-config.json');
@@ -272,13 +363,6 @@ async function cmdRun(flags) {
   console.log(`Arms       : ${runConfig.arms.map((a) => `${a.id}(${a.adapter})`).join(', ')} | Effort: ${runConfig.reasoningEffort} | Concurrency: ${runConfig.concurrency}`);
   for (const [bid, m] of Object.entries(samplingMap)) {
     console.log(`  ${bid} (${m.mode}${m.seed ? `, seed=${m.seed}` : ''}): ${m.taskIds.join(', ')}`);
-  }
-
-  const completedKeys = new Set();
-  for (const bid of runConfig.benchmarks) {
-    for (const [k] of loadCompletedKeys(path.join(runConfig.outDir, 'results'), bid)) {
-      completedKeys.add(`${bid}::${k}`);
-    }
   }
 
   const runFailures = [];
@@ -315,6 +399,11 @@ async function cmdRun(flags) {
   const resultsDir = path.join(runConfig.outDir, 'results');
   const billingSummary = materializeBilling(runConfig.outDir, { budget: runConfig.budget });
   const armOrder = runConfig.arms.map((a) => a.id);
+  const wireInterceptArms = runConfig.arms
+    .filter((a) => typeof a === 'object' && (a.config?.wireIntercept || a.config?.wireProxy))
+    .map((a) => a.id);
+  const officialOnly = flags['official-only'] === true || flags['official-only'] === 'true';
+  const charts = !(flags['no-charts'] === true || flags['no-charts'] === 'true');
   const benchmarks = summarizeResultsDir({
     resultsDir,
     manifest,
@@ -322,6 +411,9 @@ async function cmdRun(flags) {
     billingSummary,
     writePerBenchDir: resultsDir,
     armOrder,
+    allowedArms: flags['include-extra-arms'] ? null : armOrder,
+    wireInterceptArms,
+    officialOnly,
   });
   const out = generateReport({
     outDir: runConfig.outDir,
@@ -329,15 +421,31 @@ async function cmdRun(flags) {
     runConfig,
     billingSummary,
     samplingMap,
+    officialOnly,
+    charts,
+    lang: runConfig.lang,
+    weights: runConfig.weights ?? null,
   });
   console.log(`[DONE] Summary: ${out.summaryPath} | Report: ${out.reportPath}`);
+}
+
+function resolveCliLang(flags, runConfig = null) {
+  const raw = String(flags.lang ?? runConfig?.lang ?? 'en').toLowerCase();
+  if (raw !== 'en' && raw !== 'zh') {
+    throw new Error(`Invalid --lang "${raw}". Expected "en" or "zh".`);
+  }
+  return raw;
 }
 
 function cmdReport(flags) {
   const manifest = loadCuratedManifest();
   const flagNoDsh = flags['no-dsh'] === true || flags['no-dsh'] === 'true';
+  const officialOnly = flags['official-only'] === true || flags['official-only'] === 'true';
+  const charts = !(flags['no-charts'] === true || flags['no-charts'] === 'true');
 
   if (flags['results-dir']) {
+    const lang = resolveCliLang(flags);
+    const weights = flags.weights !== undefined ? parseWeightsSpec(flags.weights, manifest) : null;
     const resultsDir = path.resolve(String(flags['results-dir']));
     const outDir = path.resolve(String(flags['out-dir'] ?? flags.out ?? path.join(path.dirname(resultsDir), 'report-out')));
     const ledgerPath = flags.ledger ? path.resolve(String(flags.ledger)) : null;
@@ -348,6 +456,7 @@ function cmdReport(flags) {
       manifest,
       billingSummary,
       writePerBenchDir: null,
+      officialOnly,
     });
     const samplingMap = {};
     for (const [bid, summary] of Object.entries(benchmarks)) {
@@ -358,11 +467,15 @@ function cmdReport(flags) {
     const out = generateReport({
       outDir,
       benchmarks,
-      runConfig: { profile: flags.profile ?? 'report', noDsh: flagNoDsh, reasoningEffort: flags['reasoning-effort'] ?? 'n/a', concurrency: 'n/a', sampling: { mode: 'report' } },
+      runConfig: { profile: flags.profile ?? 'report', noDsh: flagNoDsh, reasoningEffort: flags['reasoning-effort'] ?? 'n/a', concurrency: 'n/a', sampling: { mode: 'report' }, lang, weights },
       billingSummary,
       samplingMap,
       noDsh: flagNoDsh,
-      title: flags.title ?? 'Agent Compaction Benchmark Report',
+      officialOnly,
+      charts,
+      lang,
+      weights,
+      title: flags.title ?? (lang === 'zh' ? 'Agent 上下文压缩评测报告' : 'Agent Compaction Benchmark Report'),
     });
     console.log(`[DONE] Summary: ${out.summaryPath} | Report: ${out.reportPath}`);
     return;
@@ -376,6 +489,10 @@ function cmdReport(flags) {
   const isReadOnlyRunDir = outDir !== runDir;
   const cfgPath = path.join(runDir, 'resolved-config.json');
   const runConfig = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : null;
+  const lang = resolveCliLang(flags, runConfig);
+  const weights = flags.weights !== undefined
+    ? parseWeightsSpec(flags.weights, manifest)
+    : (runConfig?.weights ? parseWeightsSpec(runConfig.weights, manifest) : null);
   const noDsh = Boolean(flagNoDsh || runConfig?.noDsh === true);
   const billingSummary = (!isReadOnlyRunDir && fs.existsSync(path.join(runDir, 'billing-events.jsonl')))
     ? materializeBilling(runDir, { budget: runConfig?.budget ?? null })
@@ -386,6 +503,10 @@ function cmdReport(flags) {
   const samplingMap = runConfig?.samplingMap ?? {};
   const resultsDir = path.join(runDir, 'results');
   const armOrder = runConfig?.arms?.map((a) => (typeof a === 'string' ? a : a.id)) ?? null;
+  const wireInterceptArms = runConfig?.arms
+    ?.filter((a) => typeof a === 'object' && (a.config?.wireIntercept || a.config?.wireProxy))
+    ?.map((a) => a.id) ?? null;
+  const includeExtraArms = flags['include-extra-arms'] === true || flags['include-extra-arms'] === 'true';
   const benchmarks = summarizeResultsDir({
     resultsDir,
     manifest,
@@ -393,15 +514,26 @@ function cmdReport(flags) {
     billingSummary,
     writePerBenchDir: isReadOnlyRunDir ? null : resultsDir,
     armOrder,
+    allowedArms: includeExtraArms || !armOrder?.length ? null : armOrder,
+    wireInterceptArms,
+    officialOnly,
   });
+  const excludedExtraArms = [...new Set(Object.values(benchmarks).flatMap((b) => b.excludedExtraArms ?? []))].sort();
+  if (excludedExtraArms.length > 0) {
+    console.log(`[INFO] Excluded undeclared extra arm(s): ${excludedExtraArms.join(', ')} (pass --include-extra-arms to include)`);
+  }
   const out = generateReport({
     outDir,
     benchmarks,
-    runConfig: runConfig ? { ...runConfig, noDsh } : { noDsh },
+    runConfig: runConfig ? { ...runConfig, noDsh, lang, weights } : { noDsh, lang, weights },
     billingSummary,
     samplingMap,
     noDsh,
-    title: flags.title ?? 'Agent Compaction Benchmark Report',
+    officialOnly,
+    charts,
+    lang,
+    weights,
+    title: flags.title ?? (lang === 'zh' ? 'Agent 上下文压缩评测报告' : 'Agent Compaction Benchmark Report'),
   });
   console.log(`[DONE] Summary: ${out.summaryPath} | Report: ${out.reportPath}`);
 }
@@ -416,12 +548,17 @@ function cmdReplay(flags) {
   const manifest = loadCuratedManifest();
   const billingSummary = adaptLedgerToBillingSummary(ledgerPath, path.dirname(resultsDir));
   const noDsh = flags['no-dsh'] === true || flags['no-dsh'] === 'true';
+  const officialOnly = flags['official-only'] === true || flags['official-only'] === 'true';
+  const charts = !(flags['no-charts'] === true || flags['no-charts'] === 'true');
+  const lang = resolveCliLang(flags);
+  const weights = flags.weights !== undefined ? parseWeightsSpec(flags.weights, manifest) : null;
 
   const benchmarks = summarizeResultsDir({
     resultsDir,
     manifest,
     billingSummary,
     writePerBenchDir: null,
+    officialOnly,
   });
   const samplingMap = {};
   for (const [bid, summary] of Object.entries(benchmarks)) {
@@ -433,11 +570,15 @@ function cmdReplay(flags) {
   const out = generateReport({
     outDir,
     benchmarks,
-    runConfig: { profile: flags.profile ?? 'replay', noDsh, reasoningEffort: flags['reasoning-effort'] ?? 'n/a', concurrency: 'n/a', sampling: { mode: 'replay' } },
+    runConfig: { profile: flags.profile ?? 'replay', noDsh, reasoningEffort: flags['reasoning-effort'] ?? 'n/a', concurrency: 'n/a', sampling: { mode: 'replay' }, lang, weights },
     billingSummary,
     samplingMap,
     noDsh,
-    title: flags.title ?? 'Agent Compaction Benchmark Metrics v2 Replay Report',
+    officialOnly,
+    charts,
+    lang,
+    weights,
+    title: flags.title ?? (lang === 'zh' ? 'Agent 上下文压缩评测回放报告 (Metrics v2)' : 'Agent Compaction Benchmark Metrics v2 Replay Report'),
   });
   console.log(`[REPLAY OK] Summary: ${out.summaryPath} | Report: ${out.reportPath}`);
 }
@@ -489,9 +630,12 @@ async function main() {
   if (command === 'prepare') {
     const res = await prepareDatasets({
       benchmarks: flags.benchmarks ?? null,
+      profile: flags.profile ?? null,
       cacheDir: flags['cache-dir'] ?? path.join(BENCHMARKS_ROOT, '.cache'),
       listOnly: Boolean(flags.list),
       pullDocker: Boolean(flags['pull-docker']),
+      setupPython: !Boolean(flags['no-python']),
+      buildB05: !Boolean(flags['no-b05']),
       maxRows: flags['max-rows'] ? Number(flags['max-rows']) : 500,
     });
     console.log(JSON.stringify(res, null, 2));

@@ -33,7 +33,7 @@ try {
       'You are an AppWorld autonomous Python-API agent. You have access to `execute_python` where `apis` and `requester` are pre-loaded.\n' +
       'First inspect API docs with `apis.api_docs.show_api_descriptions(app_name=...)` and `apis.api_docs.show_api_doc(app_name=..., api_name=...)` before calling endpoints.\n' +
       'Remember to call `apis.supervisor.complete_task(answer=...)` if the task expects an answer, or complete all required actions cleanly. ' +
-      'If earlier API docs or responses were compacted/masked, use `history_search` / `history_read` if available.',
+      'If earlier API docs or responses were compressed or archived, use any available archive/retrieval tools if needed before answering.',
     customTools: [
       {
         name: 'execute_python',

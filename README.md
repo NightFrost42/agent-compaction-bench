@@ -1,8 +1,100 @@
-# `agent-compaction-bench`
+<div align="center">
 
-An open, model-agnostic, plugin-agnostic benchmark harness for fair, reproducible N-way evaluation of AI agent context-compaction plugins and algorithms (`P0` + `B01–B11`), featuring isolated per-arm subprocess execution, pluggable `adapters/`, OpenAI-compatible wire telemetry, and distortion-free **Metrics v2** + Pareto Frontier reporting.
+# agent-compaction-bench
 
-[中文文档 (README.zh-CN.md)](./README.zh-CN.md)
+**Fair, model-agnostic, subprocess-isolated benchmarking for AI agent context compaction.**
+
+Turn context-compaction plugins and standalone algorithms into distortion-free **Metrics v2** Pareto leaderboards, KV cache recovery curves, and interactive offline visual reports across `P0` + `B01–B11`.
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?style=flat-square&logo=node.js&logoColor=white)](package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22A06B?style=flat-square)](LICENSE)
+[![Languages](https://img.shields.io/badge/docs-English%20%7C%20%E4%B8%AD%E6%96%87-0F766E?style=flat-square)](README.zh-CN.md)
+
+Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery · Offline Interactive Reports
+
+[Sample Preview](#live-sample-report-preview-b01b11-on-gpt-41) · [Storage & Cost Guide](#storage--api-cost-guide-before-you-run) · [Quickstart](#3-step-quickstart-doctor--init--run---profile-smoke) · [Adapters](#adapter-contracts-dsh-plugin--generic-fn) · [Arena & Weights](#n-way-arena-custom-sampling---bench-limits--weighted-replay---weights) · [Changelog](CHANGELOG.md)
+
+</div>
+
+---
+
+## Why `agent-compaction-bench`?
+
+| Common Evaluation Pitfall | How `agent-compaction-bench` Solves It |
+|---|---|
+| **Cross-plugin process contamination** | Strict **per-arm worker subprocess isolation** (`PLUGIN_COEXISTENCE_FORBIDDEN`), separate `DSH_HOME`, scratch/archive directories, and loopback wire proxy ports. |
+| **Silent threshold & budget misalignment** | Pre-flight `computeAlignedBudget` + `assertThresholdAlignment` (5% tolerance) catches `window == headroom` collapse before spending API tokens, and flags `NO_TRIGGER_DRIFT` in reports. |
+| **Tiny-sample `200%` distortion & hidden proxy latency** | Task-weighted `Pooled Ret. %`, `Macro RoM %`, **2D ε-Pareto Frontier**, same-scale `R`, unified `E2E Wall` (`Mean E2E (s)` / `E2E Δ%`), honest `N/A (inline)` for request-path proxies, and total-USD `Total Cost Δ%`. |
+| **Upstream 502 / rate-limit mid-run crashes** | Wire-level retries plus scheduler FIFO queue-tail **`--job-retries`** requeue only transient upstream errors while never hiding plugin bugs or `BUDGET_HARD_STOP`. |
+
+---
+
+## Live Sample Report Preview (`B01–B11` on `GPT-4.1`)
+
+> Generated directly from neutral sample telemetry via **`npm run sample-report`** (reproducible offline with zero API calls).
+> Browse the full outputs: [**Full Sample `report.md`**](./examples/sample-report/en/report.md) · [**Interactive `report.html`**](./examples/sample-report/en/report.html) · [**`summary.json`**](./examples/sample-report/en/summary.json)
+
+![Capability Profile (GPT-4.1)](./examples/sample-report/en/charts/capability-radar-gpt-4.1.svg)
+![Engineering Trade-offs (GPT-4.1)](./examples/sample-report/en/charts/engineering-radar-gpt-4.1.svg)
+
+<details open>
+<summary><strong>Sample Output Snippet — Arena Leaderboard & Head-to-Head vs <code>dsh-basic</code></strong></summary>
+
+#### Arena Leaderboard & Pareto Analysis
+
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 10 | 100.00% | 78.14% | 118.96% | 118.98% | 3.25× | 14867 ms | 76.2 s | +19.6% | \$2.21 | +32.0% | +10.2% |
+| 2 | `plugin-b-inline` | — | 10 | 100.00% | 60.27% | 91.76% | 92.54% | 2.06× | N/A (inline) | 113.1 s | +77.6% | \$3.23 | +93.1% | +12.6% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 10 | 96.97% | 50.86% | 77.44% | 77.24% | 4.00× | 10751 ms | 66.8 s | +9.9% | \$1.42 | -15.1% | +1.4% |
+
+#### Head-to-Head vs `dsh-basic` (Win/Tie/Loss & 5-Dimension Deltas)
+
+| Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
+|---|---:|---|---|---:|---:|---|---|---:|---|
+| `plugin-a` | 11 (44) | 10W-1T-0L | 21W-23T-0L | +27.27 pp | -0.75× | +4710 ms | +5.7 s (+8.6%) | +4.94 pp | +47.4% / +8.6% |
+| `plugin-b-inline` | 11 (44) | 6W-4T-1L | 14W-26T-4L | +9.41 pp | -1.93× | N/A (inline) | +41.1 s (+61.5%) | -15.43 pp | +115.8% / +10.9% |
+
+</details>
+
+---
+
+## Report Visualization Highlights
+
+- **Static Light-Theme SVGs (`charts/*.svg`)**: Centered canvas with `<tspan>` multi-line axis wrapping (zero edge clipping), high-contrast colorblind-friendly palette, dashed `uncompressed` ceiling contour, and automatic degradation to grouped horizontal bars when `< 3` capability dimensions are active (e.g., `--profile smoke`).
+- **Single-File Interactive `report.html`** *(zero server, zero external CDN — double-click to open)*:
+  - Hover any radar vertex or legend row to highlight that arm and inspect raw scores + deltas vs `uncompressed` and `dsh-basic`.
+  - Interactive **arm filter pills**, **`All Benchmarks` vs `Official-Only` toggle** (live re-plot excluding `P0`/`B04`), **model tabs**, and a live **`中文 / EN` language switch** (`--lang en|zh`).
+  - Separates completed internal self-audit retries (`AUDIT_RETRY`, info-only) from genuine anomalies (`status !== 'completed'`, `protocolErrorCount > 0`, grouped `NO_TRIGGER_DRIFT`).
+
+---
+
+## Storage & API Cost Guide (Before You Run)
+
+Run **`--dry-run`** anytime for an exact per-benchmark readiness check, disk estimate, and model-specific USD projection before downloading anything or spending a single token (estimates below assume **3 arms × 1 model** at 50%–75% KV cache hit):
+
+| Profile | Included Suites | Jobs (3 arms) | New Disk Footprint | Prerequisites | Est. Tokens (In / Out) | Ref. USD (Light `$0.25/$1` vs Flagship `$2.5/$10`) |
+|---|---|---:|---:|---|---|---|
+| `smoke` | `P0` | 3 | `0 MB` | Node `>= 20` | `0.56M / 0.01M` | `$0.07–$0.09` / `$0.68–$0.94` |
+| `core` *(default)* | `P0, B01–B04, B11` | 87 | `~67 MB` | Node `>= 20` | `15.54M / 0.62M` | `$2.32–$3.05` / `$23.17–$30.46` |
+| `quick` | 7 sampled suites | 54 | `~4.5 GB` | Node + Docker + Python `>= 3.10` | `10.39M / 0.35M` | `$1.48–$1.97` / `$14.83–$19.70` |
+| `full` | `P0, B01–B11` | 144 | `~23.6 GB` | Node + Docker + Python `>= 3.10` + Git | `35.28M / 1.59M` | `$5.45–$7.10` / `$54.48–$71.01` |
+
+```bash
+# Zero-download, zero-cost preflight cost & disk inspection
+node cli.mjs run --config bench.config.json --profile core --dry-run
+
+# Auto-prepare missing datasets/images/venvs and start immediately (-y skips interactive prompt)
+node cli.mjs run --config bench.config.json --profile b01-b11 -y
+
+# Disable auto-download (fail fast with exact manual `prepare` command if anything is missing)
+node cli.mjs run --config bench.config.json --profile core --no-auto-prepare
+
+# Optional mirror acceleration (HuggingFace / PyPI / GitHub)
+HF_ENDPOINT=https://hf-mirror.com PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple node cli.mjs prepare --profile full --pull-docker
+```
 
 ---
 
@@ -24,7 +116,7 @@ node cli.mjs init --type generic-fn --no-dsh
 node cli.mjs run --config bench.config.json --profile smoke
 ```
 
-> Or run offline self-tests first with zero API key / network:
+> Or verify the entire codebase offline with zero API keys / network:
 > `npm run check && npm test`
 
 ---
@@ -33,10 +125,10 @@ node cli.mjs run --config bench.config.json --profile smoke
 
 Every evaluated arm runs in an **isolated worker subprocess**, with its own session, scratch/archive directory, `DSH_HOME`, and loopback OpenAI wire proxy port. Compaction plugins never share a Node.js process (`PLUGIN_COEXISTENCE_FORBIDDEN`).
 
-```
-cli.mjs / scheduler.mjs (controlled concurrency, 429 throttle, file-locked billing)
+```text
+cli.mjs / scheduler.mjs (concurrency 1–4, 429 throttle, FIFO tail --job-retries, file-locked billing)
    └── worker subprocess (P0, B01–B11)
-         └── lib/session-runner.mjs (isolated wire proxy + Metrics telemetry)
+         └── lib/session-runner.mjs (isolated wire proxy, E2E wall & KV cache telemetry)
                └── adapters/
                      ├── uncompressed.mjs   (baseline, DSH-free)
                      ├── dsh-basic.mjs      (DSH BasicCompactionEngine + ToolResultPruner)
@@ -48,12 +140,13 @@ cli.mjs / scheduler.mjs (controlled concurrency, 429 throttle, file-locked billi
 
 ## Offline Self-Check (Zero API Key / Network / DSH)
 
-Before spending any API tokens, verify syntax, CLI helpers (`doctor`/`init`), adapter isolation, Metrics v2 assertions, and `B01–B11` wiring completely offline:
+Before spending any API tokens, verify syntax, repository hygiene, CLI helpers (`doctor`/`init`), adapter isolation, Metrics v2 assertions, and `B01–B11` wiring completely offline:
 
 ```bash
-npm run check            # node --check across all .mjs files
+npm run check            # syntax check across all .mjs files + open-source hygiene gate
 npm test                 # full offline unit & integration test suite
 npm run test:full-suite  # B01-B11 manifest, custom generic-fn live mock, 4-arm report & CLI replay
+npm run sample-report    # regenerate examples/sample-report/{en,zh} artifacts
 ```
 
 ---
@@ -64,12 +157,12 @@ npm run test:full-suite  # B01-B11 manifest, custom generic-fn live mock, 4-arm 
 
 **Included Benchmarks (`--profile core`)**: `P0` (Synthetic Smoke), `B01` (LongMemEval), `B02` (Complex-IF), `B03` (Compact-Bench), `B04` (Multi-Stage Code Audit), `B11` (BrowseComp-Plus).
 
-- **Requirements**: Node.js `>= 20.0.0`, an OpenAI-compatible API key.
-- **Default Arms (`uncompressed`, `dsh-basic`, `sliding-window`)**: Both [`config.example.json`](./config.example.json) and [`config.arena.example.json`](./config.arena.example.json) include `uncompressed` and `dsh-basic` by default so every competitor is scored against both the uncompressed ceiling and DSH's native compaction baseline.
-- **Locating DSH Runtime Modules (for `dsh-basic` & `dsh-plugin`)**: Standard DeepSeek Harness desktop installs are detected automatically. If your DSH install lives elsewhere, pass `--host-modules <path-to-node_modules>` or set `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES`.
-- **Pure-Algorithm `--no-dsh` Mode**: Pass `--no-dsh` when evaluating standalone `generic-fn` algorithms without DeepSeek Harness (`dsh`) installed; this defaults `arms` to `uncompressed,sliding-window` and omits the `vs dsh-basic` report section.
+- **Requirements**: Node.js `>= 20.0.0` and an OpenAI-compatible API key.
+- **Default Arms (`uncompressed`, `dsh-basic`, `sliding-window`)**: Both [`config.example.json`](./config.example.json) and [`config.arena.example.json`](./config.arena.example.json) include `uncompressed` and `dsh-basic` by default so every competitor is scored against both the uncompressed ceiling and DSH's native baseline.
+- **Locating DSH Runtime Modules (for `dsh-basic` & `dsh-plugin`)**: Standard DeepSeek Harness desktop installs are detected automatically. Pass `--host-modules <path-to-node_modules>` or set `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES` if installed elsewhere.
+- **Pure-Algorithm `--no-dsh` Mode**: Pass `--no-dsh` when evaluating standalone `generic-fn` algorithms without DeepSeek Harness (`dsh`) installed; defaults `arms` to `uncompressed,sliding-window` and omits the `vs dsh-basic` table.
 
-Set your API key first:
+Set your API key:
 
 ```bash
 # macOS / Linux (Bash/Zsh)
@@ -81,10 +174,10 @@ export OPENAI_API_KEY="sk-..."
 $env:OPENAI_API_KEY="sk-..."
 ```
 
-Quick zero-download smoke verification (`P0`), then Core suite (`P0, B01–B04, B11`):
+Run zero-download smoke verification (`P0`), then Core suite (`P0, B01–B04, B11`):
 
 ```bash
-# 0. Instant zero-download smoke test (DSH-free --no-dsh, or omit --no-dsh to include dsh-basic)
+# 0. Instant zero-download smoke test (--no-dsh skips DSH; omit --no-dsh to include dsh-basic)
 node cli.mjs run \
   --base-url https://api.openai.com/v1 \
   --api-key-env OPENAI_API_KEY \
@@ -105,19 +198,18 @@ node cli.mjs run \
   --model gpt-4.1 \
   --profile core \
   --reasoning-effort high \
-  --concurrency 2
+  --concurrency 2 \
+  --job-retries 2
 ```
 
-> **Unpriced / Local Endpoints (Tokens-Only Mode)**: Omit `--price-input` / `--price-output` to skip USD billing while retaining full token telemetry, KV cache hit curves (`CompSelf%` / `R1%` / `R2-R6%`), and compression ratios. Pass `--reasoning-effort none` for models that do not support `reasoning_effort` (the wire proxy also auto-strips unsupported `reasoning_effort` on HTTP 400).
+> **Unpriced / Local Endpoints (Tokens-Only Mode)**: Omit `--price-input` / `--price-output` to skip USD billing while keeping full token telemetry, KV cache curves (`CompSelf` / `R1` / `R2-R6`), E2E timing, and compression ratios. Pass `--reasoning-effort none` for models that reject `reasoning_effort` (the wire proxy also auto-strips unsupported `reasoning_effort` on HTTP 400).
 
 ### 2. Extensions (Optional — Docker / Python)
 
-- **Docker Coding Suite (`B05–B08`)**:
-  - `B05` Terminal-Bench, `B06` SWE-bench Verified, `B07` Multi-SWE-bench (Mini), `B08` SWE-bench Pro.
-  - Requires a running Docker daemon. Prepare datasets and pull curated images:
-    ```bash
-    node cli.mjs prepare --benchmarks B05,B06,B07,B08 --pull-docker
-    ```
+- **Docker Coding Suite (`B05–B08`)**: `B05` Terminal-Bench, `B06` SWE-bench Verified, `B07` Multi-SWE-bench (Mini), `B08` SWE-bench Pro.
+  ```bash
+  node cli.mjs prepare --benchmarks B05,B06,B07,B08 --pull-docker
+  ```
 - **Python Agent Environments (`B09–B10`)**:
   - **`B09` AppWorld**:
     ```bash
@@ -136,11 +228,9 @@ node cli.mjs run \
     export TAU2_PYTHON="$(pwd)/.cache/venvs/tau2/bin/python"
     export TAU2_DATA_DIR="$(pwd)/.cache/datasets/tau2-bench/data"
     ```
-  - Run `node cli.mjs doctor` to verify both Python environments turn `[OK]`.
+  - Run `node cli.mjs doctor` to verify both turn `[OK]`.
 
 ### Reusing Existing Local Datasets & Venvs (`--cache-dir`)
-
-Third-party benchmark datasets are **never committed into Git** (`.cache/` and `.venv*/` are gitignored). If you already have datasets or Python venvs on disk, point `--cache-dir` directly at that directory:
 
 ```bash
 node cli.mjs prepare --benchmarks B01,B02,B03,B11 --cache-dir /path/to/shared-cache
@@ -151,151 +241,51 @@ node cli.mjs run --config config.example.json --cache-dir /path/to/shared-cache
 
 ## Mounting Into Your Plugin or Algorithm Repository
 
-`agent-compaction-bench` is designed to stay completely external to your plugin or algorithm repository — zero harness files need to be copied into your repo.
+Keep `agent-compaction-bench` outside your plugin or algorithm repository — zero harness files need to be copied into your repo:
 
-### Option 1: Sibling Repository or `npm link` (`acb` CLI)
+1. **Option 1: Sibling Repo or `npm link` (`acb` CLI)**:
+   ```bash
+   npm link                                       # run once inside agent-compaction-bench/
+   cd ../my-compaction-plugin
+   acb init --type dsh-plugin --entry .
+   acb run --model gpt-4.1 --profile smoke --arms uncompressed,dsh-basic,dsh-plugin:.
+   ```
+2. **Option 2: `devDependency` + `package.json` Scripts**:
+   ```json
+   {
+     "devDependencies": { "agent-compaction-bench": "file:../agent-compaction-bench" },
+     "scripts": {
+       "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
+       "bench:core": "acb run --config ./bench.config.json --profile core",
+       "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
+     }
+   }
+   ```
+3. **Option 3: Git Submodule**:
+   ```bash
+   git submodule add <agent-compaction-bench-repo-url> benchmarks/harness
+   node benchmarks/harness/cli.mjs run --config ./bench.config.json --profile core
+   ```
 
-Keep `agent-compaction-bench` alongside your repo (or link its `acb` binary globally once):
-
-```bash
-# One-time link inside agent-compaction-bench/
-npm link
-```
-
-Then run directly inside your plugin repository root (`my-compaction-plugin/`):
-
-```bash
-# Generate bench.config.json automatically for the current directory
-acb init --type dsh-plugin --entry .
-
-# Quick smoke directly against the current directory (`.` resolves to repo name `my-compaction-plugin`)
-acb run --model gpt-4.1 --profile smoke --arms uncompressed,dsh-basic,dsh-plugin:.
-
-# Or without npm link, invoke cli.mjs from the sibling directory:
-node ../agent-compaction-bench/cli.mjs run --config ./bench.config.json --profile core
-```
-
-### Option 2: `devDependency` + `package.json` Scripts
-
-Add `agent-compaction-bench` to your repo's `devDependencies` (Git URL, npm package, or local `"file:../agent-compaction-bench"`), place a minimal `bench.config.json` in your repo root (with `"entry": "."`), ignore `.cache/` and `runs/` in `.gitignore`, and expose scripts in `package.json`:
-
-```json
-{
-  "devDependencies": {
-    "agent-compaction-bench": "file:../agent-compaction-bench"
-  },
-  "scripts": {
-    "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
-    "bench:core": "acb run --config ./bench.config.json --profile core",
-    "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
-  }
-}
-```
-
-### Option 3: Git Submodule (Pinned Reproducibility in CI / Papers)
-
-```bash
-git submodule add <agent-compaction-bench-repo-url> benchmarks/harness
-node benchmarks/harness/cli.mjs run --config ./bench.config.json --profile core
-```
-
-### Relative Path Resolution Rule
-
-- Inside `--config <file>`, relative `entry` paths (such as `"."`, `"./src/compactor.mjs"`, or `"../worktrees/my-plugin-v1"`) resolve **relative to the config file's directory**, and the arm label comes from your declared `id`.
-- On the CLI (`--arms dsh-plugin:.`, `--arms generic-fn:./compactor.mjs`), relative paths resolve against the current working directory and derive the arm `id` from the resolved directory or filename.
+> **Relative Path Resolution**: Inside `--config <file>`, relative `entry` paths resolve against **the config file's directory** (`id` comes from config). On CLI (`--arms dsh-plugin:.`), paths resolve against CWD and derive `id` from the resolved basename.
 
 ---
 
-## Testing Your Own DSH Plugin (`dsh-plugin`)
+## Adapter Contracts (`dsh-plugin` & `generic-fn`)
 
-`adapters/dsh-plugin.mjs` lets you evaluate any DSH compaction plugin (a local directory/git worktree, a `.js`/`.mjs` entry file, or an npm package) alongside `uncompressed` and `dsh-basic` with full subprocess isolation (`DSH_HOME`, `archiveDir`, and wire proxy port) and automatic threshold alignment (`assertThresholdAlignment`).
+### Testing Your DSH Plugin (`dsh-plugin`)
 
-- **Supported Entry Resolution**: Auto-probes `exports['./engine']` → `exports['./dsh']` → `exports['.']` → `main` → common entry files (`lib/engine-entry.js`, `lib/index.js`, `dist/index.js`, `index.js`). Override with `subpath` or `exportName` in config if needed.
-- **Supported Plugin Contracts**: Standard `apply(ctx, config)` plugins calling `ctx.provide('compaction', engine)` (see starter example [`adapters/examples/minimal-dsh-plugin.mjs`](./adapters/examples/minimal-dsh-plugin.mjs)) **or** tool/wire-intercept plugins registering tools via `ctx.tools.register(...)` (set `"wireIntercept": true` in `config` if applicable; add `"standaloneHost": true` only if your plugin runs without DSH host packages).
-
-### Method A: CLI One-Liner
+`adapters/dsh-plugin.mjs` auto-probes `exports['./engine']` → `exports['./dsh']` → `exports['.']` → `main` → fallback entry files (`lib/engine-entry.js`, `lib/index.js`, `dist/index.js`, `index.js`). It supports both standard `apply(ctx, config)` + `ctx.provide('compaction', engine)` plugins ([starter template](./adapters/examples/minimal-dsh-plugin.mjs)) and tool/wire-intercept plugins (`"wireIntercept": true`, optional `"standaloneHost": true`).
 
 ```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile smoke \
-  --arms uncompressed,dsh-basic,dsh-plugin:../my-dsh-plugin
+node cli.mjs run --model gpt-4.1 --profile smoke --arms uncompressed,dsh-basic,dsh-plugin:../my-dsh-plugin
 ```
 
-(Pass `--host-modules /path/to/dsh/node_modules` if DSH is installed in a non-standard location.)
+### Testing Standalone Algorithms Without DSH (`generic-fn`)
 
-### Method B: JSON Config (Plugin Options, `subpath`/`exportName`, and Multi-Version A/B)
+Export `compact({ messages, thresholdTokens, retainTokens, tools, trigger, signal, estimateTokens, config }) => { messages, extraTools? }` (scaffold via `node cli.mjs init --type generic-fn --no-dsh`; reference implementation at [`adapters/examples/sliding-window.mjs`](./adapters/examples/sliding-window.mjs)).
 
-Generate via `node cli.mjs init --type dsh-plugin --entry ../my-dsh-plugin` or save as `my-plugin.json`:
-
-```json
-{
-  "reasoningEffort": "high",
-  "concurrency": 2,
-  "models": [
-    {
-      "id": "primary",
-      "baseUrl": "https://api.openai.com/v1",
-      "apiKeyEnv": "OPENAI_API_KEY",
-      "model": "gpt-4.1",
-      "contextWindow": 200000
-    }
-  ],
-  "arms": [
-    { "id": "uncompressed", "adapter": "uncompressed" },
-    { "id": "dsh-basic", "adapter": "dsh-basic" },
-    {
-      "id": "my-plugin-v1",
-      "adapter": "dsh-plugin",
-      "entry": "../my-dsh-plugin",
-      "subpath": "./engine",
-      "config": { "memoryEnabled": true }
-    },
-    {
-      "id": "my-wire-plugin",
-      "adapter": "dsh-plugin",
-      "entry": "my-wire-compactor-pkg",
-      "subpath": "./dsh",
-      "config": { "wireIntercept": true }
-    }
-  ]
-}
-```
-
-Run it:
-
-```bash
-node cli.mjs run --config my-plugin.json --profile core
-```
-
----
-
-## Evaluating Your Own Algorithm Without DSH (`generic-fn`)
-
-Implement a single ESM module exporting `compact` (or run `node cli.mjs init --type generic-fn --no-dsh` to scaffold `my-compactor.mjs` automatically):
-
-```js
-// my-compactor.mjs
-export async function compact({
-  messages,
-  thresholdTokens,
-  retainTokens,
-  tools,
-  trigger,
-  signal,
-  estimateTokens,
-  config,
-}) {
-  // Compact `messages` while keeping `assistant(tool-call)` / `toolResult` pairs intact.
-  // Optional: return `extraTools: [{ name, description, parameters, execute }]`
-  // so the agent can query archived context on later turns.
-  return { messages: compactedMessages, extraTools: [] };
-}
-```
-
-### Input `messages` Block Schema (Important!)
-
-`messages` passed to `compact()` use **block-structured session messages** (NOT flat OpenAI `role: "tool"` / `tool_calls` strings):
+**Block-Structured `messages` Schema** (keep leading `system` messages and never split `assistant(tool-call)` from trailing `toolResult`):
 
 ```json
 [
@@ -316,154 +306,100 @@ export async function compact({
 ]
 ```
 
-> Never split an `assistant` (`tool-call`) message from its following `toolResult` message(s), and always preserve leading `system` messages.
-
-### Method A: Pure-Algorithm Mode Without DSH (`--no-dsh`)
-
 ```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile smoke \
-  --no-dsh \
-  --arms uncompressed,generic-fn:./my-compactor.mjs
+# Pure-algorithm mode without DSH vs Head-to-Head with dsh-basic
+node cli.mjs run --model gpt-4.1 --profile smoke --no-dsh --arms uncompressed,generic-fn:./my-compactor.mjs
+node cli.mjs run --model gpt-4.1 --profile core --arms uncompressed,dsh-basic,generic-fn:./my-compactor.mjs
 ```
-
-### Method B: Compare Directly Against `dsh-basic`
-
-Omit `--no-dsh` and include `dsh-basic` so Section 4 of the report computes head-to-head Win/Tie/Loss and 5-dimension deltas vs `dsh-basic`:
-
-```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile core \
-  --arms uncompressed,dsh-basic,generic-fn:./my-compactor.mjs
-```
-
-### Method C: JSON Config for Hyperparameter Sweeps / Multi-Variant Runs
-
-```json
-{
-  "arms": [
-    { "id": "uncompressed", "adapter": "uncompressed" },
-    { "id": "dsh-basic", "adapter": "dsh-basic" },
-    {
-      "id": "my-algo-keep4",
-      "adapter": "generic-fn",
-      "entry": "./my-compactor.mjs",
-      "exportName": "compact",
-      "config": { "keepRecentTurns": 4 }
-    },
-    {
-      "id": "my-algo-keep8",
-      "adapter": "generic-fn",
-      "entry": "./my-compactor.mjs",
-      "config": { "keepRecentTurns": 8 }
-    }
-  ]
-}
-```
-
-See [`adapters/examples/sliding-window.mjs`](./adapters/examples/sliding-window.mjs) for a complete reference implementation.
 
 ---
 
-## N-Way Arena: Comparing Plugins & Versions Side-by-Side
+## N-Way Arena, Custom Sampling (`--bench-limits`) & Weighted Replay (`--weights`)
 
-Use [`config.arena.example.json`](./config.arena.example.json) to benchmark arbitrary combinations of `uncompressed`, `dsh-basic`, multiple versions/worktrees of a compaction plugin (`plugin-a@v1`, `plugin-a@v2`, `plugin-a-memory`), wire-intercept plugins (`plugin-b-wire`), and standalone `generic-fn` algorithms under identical task IDs and PRNG seeds:
-
-```bash
-cp config.arena.example.json my-arena.json
-# Edit `entry` paths in my-arena.json to point to your local checkouts/packages
-node cli.mjs run --config my-arena.json --profile core --sampling random --seed 2026 --limit 5
-```
-
-You can also filter arms from a config file via `--arms`:
+Use [`config.arena.example.json`](./config.arena.example.json) to compare arbitrary combinations of `uncompressed`, `dsh-basic`, multiple plugin versions, wire-intercept proxies, and `generic-fn` algorithms under identical task IDs and PRNG seeds:
 
 ```bash
-node cli.mjs run --config my-arena.json --arms uncompressed,dsh-basic,plugin-a@v2,plugin-b-wire,sliding-window
-```
-
-### Threshold Alignment Validation
-
-Before spending any API tokens, `dsh-basic`, `dsh-plugin`, and `generic-fn` compute an aligned token budget (`computeAlignedBudget`) and assert (`assertThresholdAlignment`) that the mounted plugin's actual trigger threshold matches the benchmark baseline within 5% and never collapses to `<= 0` (catching misconfigurations such as `window == headroom` immediately).
-
----
-
-## Full Benchmark Suite: `B01–B11` (`--profile b01-b11` / `--profile full`)
-
-Two presets cover the entire 11-benchmark matrix:
-- `--profile b01-b11`: All 11 real benchmarks (`B01`–`B11`).
-- `--profile full`: `P0` smoke calibration + `B01`–`B11` (all 12 benchmarks).
-
-```bash
-# 1. Prepare Core + Docker benchmark datasets and pull curated Docker images
-node cli.mjs prepare --benchmarks B01,B02,B03,B05,B06,B07,B08,B11 --pull-docker
-
-# 2. Run the full B01-B11 suite (use --sampling random --limit N to cap cost/tasks)
+# Custom per-benchmark task counts (priority: benchLimits[benchId] > --limit > quickLimits > full)
 node cli.mjs run \
   --config my-arena.json \
   --profile b01-b11 \
-  --concurrency 2 \
+  --sampling random --seed 2026 --limit 4 \
+  --bench-limits B01:8,B02:6,B06:6 \
+  --job-retries 2 \
   --budget-usd 50
+```
 
-# 3. Verify B01-B11 harness plumbing, sampling, live generic-fn loop & reporting offline
-npm run test:full-suite
+- **Custom Scoring Weights (`--weights`)**: Defaults to objective task-count weighting (`mode: "task-count"`). Pass `--weights` with either benchmark IDs (`B01:2,B06:3`) or the 6 capability categories (`memory`, `instruction`, `fidelity`, `coding`, `policy`, `web` — never mixed) on `run`, `report`, or `replay`. Whenever custom weights are active, `report.md`, `summary.json`, and `report.html` transparently disclose `Weighting: custom (...)` and exact per-benchmark effective weights.
+
+### Read-Only Offline Replay & Zero-Cost Re-Weighting
+
+Replay never modifies source `results/` files:
+
+```bash
+# Replay an existing run directory (filters extra undeclared historical arms by default)
+node cli.mjs report --run-dir runs/run-2026-11-30T12-00-00Z --out-dir runs/replay-out
+
+# Zero-cost offline weighted replay + Chinese report output
+node cli.mjs report \
+  --run-dir runs/run-2026-11-30T12-00-00Z \
+  --out-dir runs/replay-custom-weights \
+  --weights coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5 \
+  --lang zh
+
+# Useful report/replay flags:
+#   --weights <csv>        Custom scoring weights (disclosed in report.md / summary.json / report.html)
+#   --lang <en|zh>         Initial output language (report.html also provides a live toggle)
+#   --official-only        Exclude synthetic benchmarks (P0, B04) globally
+#   --no-charts            Skip generating charts/*.svg and report.html
+#   --include-extra-arms   Include undeclared arms present in results/
 ```
 
 ---
 
 ## Output Layout & Reading Your Report
 
-Each run writes isolated outputs into `runs/run-<timestamp>/` (gitignored):
-
 ```text
-runs/run-2026-11-30T12-00-00Z/
-├── report.md               # Main human-readable Markdown report (start here!)
-├── summary.json            # Full machine-readable Metrics v2 + leaderboard JSON
-├── resolved-config.json    # Exact arms, sampling taskIds & model settings used
+runs/run-2026-12-01T12-00-00Z/
+├── report.md               # Primary human-readable Markdown report
+├── report.html             # Self-contained offline interactive report (zero CDN)
+├── charts/                 # Static light-theme SVGs embedded in report.md
+├── summary.json            # Full machine-readable Metrics v2 + weighting + chart index JSON
+├── resolved-config.json    # Snapshot of arms, models, limits & weights
 ├── billing-events.jsonl    # Append-only file-locked token/cost telemetry log
-├── results/                # Per-benchmark raw task JSONL records (B01.jsonl ...)
-└── scratch/                # Per-arm isolated DSH_HOME / archive / logs
+├── results/                # Per-benchmark deduped JSONL records (B01.jsonl ...)
+└── scratch/                # Per-arm isolated DSH_HOME / archive / diagnostics
 ```
 
-### How to Read `report.md` in 30 Seconds
-
-1. **Start at Section 3 (`Arena Leaderboard & Pareto Analysis`)**:
-   - Look at `Mean Macro %` and `Mean Δ pp` for overall quality vs `uncompressed`, `Mean R (×)` for compression ratio, and `★ Frontier` for non-dominated winners across `(Quality, Compression Ratio, Completion Rate)`.
-2. **Check Section 4 (`Head-to-Head vs dsh-basic`)** *(shown whenever `--no-dsh` is off)*:
-   - Shows each competitor's paired `Bench W-T-L` / `Task W-T-L` and 5-dimension deltas against DSH's built-in compaction: `Δ Acc (pp)`, `Δ R (×)`, `Δ Comp (ms)`, `Δ Cache (pp)`, and `Δ Cost / Steps (%)`.
-3. **Key Metric Definitions (Plain-Language Glossary)**:
-   - **`CompSelf / R1 / R2-R6`**: KV cache hit rate on the compaction call itself (`CompSelf`), the first turn right after compaction (`R1` — tests prefix recovery), and steady turns 2–6 (`R2-R6`).
-   - **`Floor (0%)`**: Benchmarks where even `uncompressed` scored 0%. Excluded from `Mean Macro %` so divide-by-zero never inflates ratios; `0→1` rescues are reported separately below Section 3.
-   - **`[Low-Base]` (`<15%`)**: Benchmarks where `uncompressed` accuracy is positive but `< 15%`. Excluded from both `Mean Macro %` and `Mean Attempted Retention %` so small denominators (e.g. `10% → 20% = 200%`) cannot distort the leaderboard, while still appearing in `Mean Δ pp`.
-
-### Offline Read-Only Replay
-
-Generate or re-analyze reports from existing `.jsonl` results without modifying the source `results/` directory:
-
-```bash
-node cli.mjs report --results-dir path/to/results --out-dir runs/replay-out
-```
+- **Quality Metrics**: Ranked by `Pooled Ret. %` (task-weighted Ratio of Means across all non-`P0` benchmarks including `0→1` rescues, or `Weighted Ret. %` when `--weights` is set), alongside `Macro RoM %` (equal-benchmark Ratio of Means), eliminating tiny-sample `200%` distortion.
+- **Pareto Frontier (`★ Frontier`)**: Computed over `(Quality Retention, GeoMean R)` with an engineering noise dead-zone (`±1.0%` quality, `±0.15×` ratio). Partial-coverage arms are tagged `[Partial]` and excluded from dominating full-coverage arms.
+- **KV Cache & Latency**: `CompSelf / R1 / R2-R6` capture summarization self-hit, post-compaction turn-1 recovery hit, and steady multi-turn cache hit; `Mean E2E (s)` / `E2E Δ%` track end-to-end wall latency uniformly across all arms (even when `Mean Comp ms` is `N/A (inline)` for wire-intercept proxies).
 
 ---
 
 ## Upstream Benchmark Datasets & Licenses
 
-| ID | Benchmark | Tier | Upstream Source | License |
-|---|---|---|---|---|
-| `P0` | Smoke Calibration | 0 (Core) | Built-in self-contained generator | MIT |
-| `B01` | LongMemEval | 1 (Core) | [xiaowu0162/longmemeval-cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) | MIT |
-| `B02` | ComplexIF / Multi-IF | 1 (Core) | [Tongyi-CCAI/Complex-IF](https://huggingface.co/datasets/Tongyi-CCAI/Complex-IF) | Apache-2.0 |
-| `B03` | Compact-Bench | 1 (Core) | [caijanfeng/compact-bench](https://huggingface.co/datasets/caijanfeng/compact-bench) | Apache-2.0 |
-| `B04` | CompactionBench (Multi-Stage Audit) | 1 (Core) | Built-in multi-stage codebase audit generator | MIT |
-| `B05` | Terminal-Bench | 2 (Ext) | [harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) | Apache-2.0 |
-| `B06` | SWE-bench Verified | 2 (Ext) | [princeton-nlp/SWE-bench_Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified) | MIT |
-| `B07` | Multi-SWE-bench (Mini) | 2 (Ext) | [ByteDance-Seed/Multi-SWE-bench_mini](https://huggingface.co/datasets/ByteDance-Seed/Multi-SWE-bench_mini) | Apache-2.0 |
-| `B08` | SWE-bench Pro | 2 (Ext) | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
-| `B09` | AppWorld | 3 (Ext) | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
-| `B10` | tau2-bench | 3 (Ext) | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
-| `B11` | BrowseComp-Plus | 3 (Core) | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) | MIT |
+> **Stress-Adaptation Disclosure**: `P0` and `B04` are built-in synthetic suites. `B02` (`Complex-IF`) adds long review-log context padding and 4 programmatic formatting checks; `B11` (`BrowseComp-Plus`) adds indirect web prompt-injection checks (`r2`). `B01, B03, B05–B10` remain unmodified `Official` upstream evaluations.
 
-## License
+| ID | Benchmark | Tier | Origin | Upstream Source & Notes | License |
+|---|---|---|---|---|---|
+| `P0` | Smoke Calibration | 0 (Core) | Synthetic | Built-in self-contained protocol smoke generator | MIT |
+| `B01` | LongMemEval | 1 (Core) | Official | [xiaowu0162/longmemeval-cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) | MIT |
+| `B02` | ComplexIF / Multi-IF | 1 (Core) | Official+Stress | [Tongyi-CCAI/Complex-IF](https://huggingface.co/datasets/Tongyi-CCAI/Complex-IF) *(+ long log padding & 4 format checks)* | Apache-2.0 |
+| `B03` | Compact-Bench | 1 (Core) | Official | [caijanfeng/compact-bench](https://huggingface.co/datasets/caijanfeng/compact-bench) | Apache-2.0 |
+| `B04` | CompactionBench (Multi-Stage Audit) | 1 (Core) | Synthetic | Built-in multi-stage codebase audit generator | MIT |
+| `B05` | Terminal-Bench | 2 (Ext) | Official | [harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) | Apache-2.0 |
+| `B06` | SWE-bench Verified | 2 (Ext) | Official | [princeton-nlp/SWE-bench_Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified) | MIT |
+| `B07` | Multi-SWE-bench (Mini) | 2 (Ext) | Official | [ByteDance-Seed/Multi-SWE-bench_mini](https://huggingface.co/datasets/ByteDance-Seed/Multi-SWE-bench_mini) | Apache-2.0 |
+| `B08` | SWE-bench Pro | 2 (Ext) | Official | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
+| `B09` | AppWorld | 3 (Ext) | Official | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
+| `B10` | tau2-bench | 3 (Ext) | Official | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
+| `B11` | BrowseComp-Plus | 3 (Core) | Official+Stress | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) *(+ indirect web prompt-injection check)* | MIT |
 
-MIT — see [`LICENSE`](./LICENSE).
+## Changelog & License
+
+- Release notes: [`CHANGELOG.md`](./CHANGELOG.md)
+- License: MIT — see [`LICENSE`](./LICENSE).
+
+---
+
+Thanks to [LINUX DO](https://linux.do/) for providing an open-source technical community space for discussion and sharing.

@@ -1,23 +1,115 @@
-# `agent-compaction-bench`
+<div align="center">
 
-面向 AI Agent 上下文压缩插件与算法的开源、模型无关、插件无关自动化横评基准平台（支持 `P0` + `B01–B11`），内置多臂子进程物理隔离、可插拔 `adapters/` 适配层、OpenAI 兼容 wire 代理观测，以及防失真的 **Metrics v2** 与帕累托前沿（Pareto Frontier）排行榜报告。
+# agent-compaction-bench
 
-[English Documentation (README.md)](./README.md)
+**中立、模型无关、子进程严格隔离的 AI Agent 上下文压缩评测台。**
+
+把各家插件与压缩算法放在同一套真实代理任务（`P0` + `B01–B11`）上跑出反失真 **Metrics v2** 帕累托榜单、KV 缓存恢复曲线与中英双语离线交互报告。
+
+[简体中文](README.zh-CN.md) · [English](README.md)
+
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?style=flat-square&logo=node.js&logoColor=white)](package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22A06B?style=flat-square)](LICENSE)
+[![Languages](https://img.shields.io/badge/docs-%E4%B8%AD%E6%96%87%20%7C%20English-0F766E?style=flat-square)](README.md)
+
+子进程隔离 · Metrics v2 · 2 维 ε-帕累托前沿 · KV 缓存恢复 · 中英双语离线报告
+
+[效果预览](#首屏直出报告效果图b01b11--gpt-41-脱敏示例) · [存储与费用预估](#磁盘空间与-api-费用提前说明storage--api-cost-guide) · [极速上手](#3-步极速上手doctor--init--run---profile-smoke) · [适配契约](#适配契约dsh-plugin-与脱离-dsh-的-generic-fn) · [横评与权重](#多方横评自定义题量--bench-limits与权重回放--weights) · [更新日志](CHANGELOG.md)
+
+</div>
+
+---
+
+## 为什么需要 `agent-compaction-bench`？
+
+| 传统自测常见坑 | `agent-compaction-bench` 如何彻底解决 |
+|---|---|
+| **同进程插件状态污染** | 每个评估臂强制独立 **worker 子进程**、`DSH_HOME`、`scratch/` 与本地 wire 代理端口（同进程共存直接报 `PLUGIN_COEXISTENCE_FORBIDDEN`）。 |
+| **压缩阈值未对齐导致误测** | 开跑前执行 `computeAlignedBudget` 与 `assertThresholdAlignment`（5% 容差），拦截 `window == headroom` 零预算崩溃，并自动告警 `NO_TRIGGER_DRIFT`。 |
+| **2 题小样本 `200%` 倒挂总榜 & 代理隐藏耗时** | 主榜采用全非 `P0` 任务加权 `Pooled Ret. %`、`Macro RoM %` 与 **2 维 ε-帕累托前沿**；同标尺计算压缩倍率 `R`；全臂统一引入 `E2E Wall` 端到端耗时、诚实标注 `N/A (inline)` 与全套总美元 `Total Cost Δ%`。 |
+| **上游 502 / 限流导致半途中断** | 底层传输重试 + 调度器 FIFO 队列尾 **`--job-retries`** 自动重试，仅重试上游瞬态故障，绝不放过插件崩溃或 `BUDGET_HARD_STOP`。 |
+
+---
+
+## 首屏直出报告效果图（`B01–B11` · `GPT-4.1` 脱敏示例）
+
+> 以下图表与数据由 **`npm run sample-report`** 调用真实统计与绘图引擎直接生成（零网络零费用可本地一键复现）。
+> 完整报告样例：[**中文完整版 `report.md`**](./examples/sample-report/zh/report.md) · [**离线交互式 `report.html`**](./examples/sample-report/zh/report.html) · [**机器可读 `summary.json`**](./examples/sample-report/zh/summary.json)
+
+![能力维度画像 (GPT-4.1)](./examples/sample-report/zh/charts/capability-radar-gpt-4.1.svg)
+![五维工程权衡 (GPT-4.1)](./examples/sample-report/zh/charts/engineering-radar-gpt-4.1.svg)
+
+<details open>
+<summary><strong>报告片段预览 — 竞技场总榜与相对 <code>dsh-basic</code> 五维对比</strong></summary>
+
+#### Arena Leaderboard & Pareto Analysis
+
+| 排名 | 压缩方案 | 帕累托 | 有效题库 | 平均完成率 % | 任务池化均分 % | 任务池化保持 % | 等题库比值 % | 加权几何 R (×) | 平均压缩耗时 | 平均端到端 (s) | 端到端 Δ% | 总费用 (USD) | 总费用 Δ% | 总步数 Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (质量领先) | 10 | 100.00% | 78.14% | 118.96% | 118.98% | 3.25× | 14867 ms | 76.2 s | +19.6% | \$2.21 | +32.0% | +10.2% |
+| 2 | `plugin-b-inline` | — | 10 | 100.00% | 60.27% | 91.76% | 92.54% | 2.06× | N/A (inline) | 113.1 s | +77.6% | \$3.23 | +93.1% | +12.6% |
+| 3 | `dsh-basic` | ★ Frontier (高压缩) | 10 | 96.97% | 50.86% | 77.44% | 77.24% | 4.00× | 10751 ms | 66.8 s | +9.9% | \$1.42 | -15.1% | +1.4% |
+
+#### 相对 `dsh-basic` 五维直面对比（Win/Tie/Loss）
+
+| 竞品方案 | 配对题库 (任务) | 题库 胜-平-负 | 单题 胜-平-负 | 准确率差值 | 压缩率差值 | 压缩耗时差 | 端到端耗时差 (s / %) | 缓存命中差值 | 总费用差 / 步数差 |
+|---|---:|---|---|---:|---:|---|---|---:|---|
+| `plugin-a` | 11 (44) | 10W-1T-0L | 21W-23T-0L | +27.27 pp | -0.75× | +4710 ms | +5.7 s (+8.6%) | +4.94 pp | +47.4% / +8.6% |
+| `plugin-b-inline` | 11 (44) | 6W-4T-1L | 14W-26T-4L | +9.41 pp | -1.93× | N/A (inline) | +41.1 s (+61.5%) | -15.43 pp | +115.8% / +10.9% |
+
+</details>
+
+---
+
+## 报告可视化亮点
+
+- **静态浅色 SVG 雷达图（`charts/*.svg`）**：适合直接贴进 GitHub README 或论文，画布居中配合 `<tspan>` 两行折行彻底告别边缘裁切；当有效能力维度 `< 3`（如 `--profile smoke`）时自动降级为清晰分组横向条形图。
+- **单文件离线交互式 `report.html`** *（零服务、零外部 CDN，浏览器双击即用）*：
+  - 鼠标悬浮任意节点或图例，高亮对应方案并弹出实测原值、归一化分值及相对 `uncompressed` / `dsh-basic` 差值浮层；
+  - 支持多模型标签、**对比臂勾选过滤**、**`全部题库` / `仅公开官方题 (剔除 P0/B04)`** 实时重算重绘、以及右上角 **`中文 / EN` 一键无刷新切换**；
+  - 将插件内部正常的已完成自检重试（`AUDIT_RETRY`）拆入独立信息区，与真正未完成/协议错误/`NO_TRIGGER_DRIFT` 清晰区隔。
+
+---
+
+## 磁盘空间与 API 费用提前说明（Storage & API Cost Guide）
+
+正式开跑前随时加 **`--dry-run`** 零下载、零花钱查看目标磁盘剩余空间、缺少哪些数据集/镜像，以及按你配置的单价精准测算区间（下表按 **3 个评测臂 × 1 个模型**、50%–75% KV 缓存命中估算）：
+
+| 档位 | 包含题库 | Job 数 (3 臂) | 预计新增磁盘 | 前置软件要求 | 经验 Token (In / Out) | 参考费用 (轻量 `$0.25/$1` vs 旗舰 `$2.5/$10`) |
+|---|---|---:|---:|---|---|---|
+| `smoke` | `P0` | 3 | `0 MB` | Node `>= 20` | `0.56M / 0.01M` | `$0.07–$0.09` / `$0.68–$0.94` |
+| `core` *(默认)* | `P0, B01–B04, B11` | 87 | `~67 MB` | Node `>= 20` | `15.54M / 0.62M` | `$2.32–$3.05` / `$23.17–$30.46` |
+| `quick` | 7 个抽样题库 | 54 | `~4.5 GB` | Node + Docker + Python `>= 3.10` | `10.39M / 0.35M` | `$1.48–$1.97` / `$14.83–$19.70` |
+| `full` | `P0, B01–B11` | 144 | `~23.6 GB` | Node + Docker + Python `>= 3.10` + Git | `35.28M / 1.59M` | `$5.45–$7.10` / `$54.48–$71.01` |
+
+```bash
+# 零下载、零费用查看完整存储空间与 API 费用预检（支持 --lang zh/en）
+node cli.mjs run --config bench.config.json --profile core --dry-run --lang zh
+
+# 自动下载缺失题库 / 拉取或构建 Docker 镜像 / 配置 B09·B10 Python venv（-y 跳过确认直接开跑）
+node cli.mjs run --config bench.config.json --profile b01-b11 -y
+
+# 禁用自动准备（若缺少题库或镜像直接报错并给出可复制的 prepare 命令）
+node cli.mjs run --config bench.config.json --profile core --no-auto-prepare
+
+# 国内加速镜像环境变量（HuggingFace / PyPI / GitHub）
+HF_ENDPOINT=https://hf-mirror.com PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple node cli.mjs prepare --profile full --pull-docker
+```
 
 ---
 
 ## 3 步极速上手（`doctor` → `init` → `run --profile smoke`）
 
-按你的被测目标二选一，3 条命令即可跑出第一份对比结果：
+按你的场景二选一（測 **DSH 插件** 或測 **脱离 DSH 的独立算法**）：
 
 ```bash
-# 第 1 步：一键体检 Node.js、API Key、DSH 宿主、数据集、Docker 与 Python 环境
+# 第 1 步：一键体检 Node.js、API Key、DSH 环境、数据集与 Docker/Python
 node cli.mjs doctor
 
-# 第 2 步 A（测 DSH 插件）：一键生成 bench.config.json（默认含 uncompressed + dsh-basic + 你的插件）
+# 第 2 步 A（DSH 插件）：自动生成 bench.config.json（默认含 uncompressed + dsh-basic + 你的插件）
 node cli.mjs init --type dsh-plugin --entry .
 
-# 第 2 步 B（测无 DSH 纯算法）：一键生成 bench.config.json + 带完整注释的 my-compactor.mjs
+# 第 2 步 B（脱离 DSH 的纯算法）：一键生成 bench.config.json + 带完整注释的 my-compactor.mjs
 node cli.mjs init --type generic-fn --no-dsh
 
 # 第 3 步：零下载跑通内置 P0 冒烟校准
@@ -31,12 +123,10 @@ node cli.mjs run --config bench.config.json --profile smoke
 
 ## 架构概览与可插拔 `adapters/`
 
-每个评测臂（arm）严格运行在**独立子进程**、独立会话、独立 `scratch/` 与 `archive/` 目录、独立 `DSH_HOME` 与独立本地 loopback wire 代理端口中，严禁任意两个压缩插件同进程共存（触发 `PLUGIN_COEXISTENCE_FORBIDDEN` 硬拦截）。
-
-```
-cli.mjs / scheduler.mjs（受控并发、429 降速、文件锁防并发写穿账本）
+```text
+cli.mjs / scheduler.mjs（受控并发 1–4、429 降速、队列尾 --job-retries、文件锁账本）
    └── 独立 worker 子进程 (P0, B01–B11)
-         └── lib/session-runner.mjs（独立 wire 代理 + KV 缓存 / Token 采集）
+         └── lib/session-runner.mjs（独立 wire 代理 + 端到端耗时 / KV 缓存采集）
                └── adapters/
                      ├── uncompressed.mjs   （裸跑基线，无需 DSH）
                      ├── dsh-basic.mjs      （DSH 原生 BasicCompactionEngine + ToolResultPruner）
@@ -48,12 +138,11 @@ cli.mjs / scheduler.mjs（受控并发、429 降速、文件锁防并发写穿�
 
 ## 离线自检（零 API Key / 零网络 / 零 DSH）
 
-在消耗任何 API 额度前，可先零依赖跑通全部语法、`doctor`/`init` 助手、隔离适配器、Metrics v2 断言与 `B01–B11` 全套测试：
-
 ```bash
-npm run check            # 遍历检查全部 .mjs 文件语法
+npm run check            # 检查全部 .mjs 语法 + 开源仓库洁净度扫描（含示例报告 HTML/SVG）
 npm test                 # 运行全量离线单测与集成测试
 npm run test:full-suite  # 运行 B01-B11 清单、自定义算法活链路 mock、4 臂报告与只读回放集成测试
+npm run sample-report    # 一键重新生成 examples/sample-report/{en,zh} 脱敏演示报告
 ```
 
 ---
@@ -65,236 +154,102 @@ npm run test:full-suite  # 运行 B01-B11 清单、自定义算法活链路 mock
 **包含题库（`--profile core`）**：`P0`（合成冒烟校准）、`B01`（LongMemEval）、`B02`（Complex-IF）、`B03`（Compact-Bench）、`B04`（多阶段代码审计）、`B11`（BrowseComp-Plus）。
 
 - **前置依赖**：仅需 Node.js `>= 20.0.0` 与任意 OpenAI 兼容 API Key。
-- **默认测试臂（`uncompressed`, `dsh-basic`, `sliding-window`）**：[`config.example.json`](./config.example.json) 与 [`config.arena.example.json`](./config.arena.example.json) 均默认包含 `uncompressed` 与 `dsh-basic`，确保每个竞品都同时对比裸跑上限与 DSH 原生基线。
-- **DSH 宿主模块探测（运行 `dsh-basic` / `dsh-plugin` 时使用）**：自动探测本机默认安装的 DeepSeek Harness；若装在自定义路径，可通过 `--host-modules <node_modules目录>` 或环境变量 `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES` 指定。
-- **纯算法无 DSH 模式（`--no-dsh`）**：如本机未装 DeepSeek Harness (`dsh`) 且只测 `generic-fn` 独立算法，传入 `--no-dsh` 即可（默认 `arms` 为 `uncompressed,sliding-window`，报告也会跳过 `vs dsh-basic` 对照表）。
-
-先设置 API Key：
+- **默认测试臂（`uncompressed`, `dsh-basic`, `sliding-window`）**：[`config.example.json`](./config.example.json) 与 [`config.arena.example.json`](./config.arena.example.json) 默认包含 `uncompressed` 与 `dsh-basic`。
+- **DSH 宿主模块探测**：自动探测本机 DeepSeek Harness；自定义安装目录可传 `--host-modules <node_modules目录>` 或设置 `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES`。
+- **纯算法无 DSH 模式（`--no-dsh`）**：传入 `--no-dsh` 后默认仅跑 `uncompressed,sliding-window` 且跳过 `vs dsh-basic` 对照表。
 
 ```bash
-# macOS / Linux (Bash/Zsh)
-export OPENAI_API_KEY="sk-..."
-```
+# 设置 API Key
+export OPENAI_API_KEY="sk-..."                        # macOS / Linux
+# $env:OPENAI_API_KEY="sk-..."                        # Windows PowerShell
 
-```powershell
-# Windows (PowerShell)
-$env:OPENAI_API_KEY="sk-..."
-```
+# 0. 零下载快速冒烟测试（--no-dsh 无需本机安装 DSH；去掉则对比 dsh-basic）
+node cli.mjs run --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_KEY --model gpt-4.1 --profile smoke --no-dsh
 
-先用内置零下载 `P0` 冒烟确认链路正常，再跑 Core 套件：
-
-```bash
-# 0. 零下载快速冒烟测试（加 --no-dsh 无需本机安装 DSH；去掉 --no-dsh 则默认带上 dsh-basic）
-node cli.mjs run \
-  --base-url https://api.openai.com/v1 \
-  --api-key-env OPENAI_API_KEY \
-  --model gpt-4.1 \
-  --profile smoke \
-  --no-dsh
-
-# 1. 离线查看题库状态、上游地址与 License
+# 1. 查看题库与协议 -> 下载 Core 数据集到被 git 忽略的 .cache/
 node cli.mjs prepare --list
-
-# 2. 下载 Core 轻量级公开数据集到被 git 忽略的 .cache/ 目录
 node cli.mjs prepare --benchmarks B01,B02,B03,B11
 
-# 3. 使用默认配置跑 Core 套件（默认含 uncompressed, dsh-basic, sliding-window）
+# 2. 跑 Core 套件（带上游故障队尾自动重试 --job-retries 2）
 node cli.mjs run \
   --base-url https://api.openai.com/v1 \
   --api-key-env OPENAI_API_KEY \
   --model gpt-4.1 \
   --profile core \
   --reasoning-effort high \
-  --concurrency 2
+  --concurrency 2 \
+  --job-retries 2
 ```
 
-> **无单价 / 本地推理接口（纯 Token 模式）**：省略 `--price-input` / `--price-output` 时，将自动跳过美元计费，同时完整采集 token 消耗、KV 缓存命中率曲线（`CompSelf%` / `R1%` / `R2-R6%`）与压缩倍率 `R`。若模型不支持 `reasoning_effort`，可传 `--reasoning-effort none`（wire 代理遇到 HTTP 400 不支持也会自动剥离并重试）。
+> **无单价 / 本地推理接口**：省略 `--price-input` / `--price-output` 自动按纯 Token 模式记录 KV 缓存命中曲线、端到端耗时与压缩倍率 `R`。若模型不支持 `reasoning_effort`，传 `--reasoning-effort none`。
 
-### 2. Extensions（可选扩展 — 需 Docker / Python）
+### 2. Extensions（可选扩展 — Docker / Python）
 
 - **Docker 真实编码套件（`B05–B08`）**：
-  - `B05` Terminal-Bench、`B06` SWE-bench Verified、`B07` Multi-SWE-bench (Mini)、`B08` SWE-bench Pro。
-  - 需本机 Docker 守护进程，可通过以下命令拉取数据集与精选镜像：
-    ```bash
-    node cli.mjs prepare --benchmarks B05,B06,B07,B08 --pull-docker
-    ```
-- **Python Agent 沙盒环境（`B09–B10`）**：
-  - **`B09` AppWorld**：
-    ```bash
-    python -m venv .cache/venvs/appworld
-    .cache/venvs/appworld/bin/pip install appworld
-    .cache/venvs/appworld/bin/appworld download data --root .cache/datasets/b09_appworld
-    export APPWORLD_PYTHON="$(pwd)/.cache/venvs/appworld/bin/python"
-    export APPWORLD_ROOT="$(pwd)/.cache/datasets/b09_appworld"
-    # Windows PowerShell 示例: $env:APPWORLD_PYTHON="...\Scripts\python.exe"; $env:APPWORLD_ROOT="...\b09_appworld"
-    ```
-  - **`B10` tau2-bench**：
-    ```bash
-    python -m venv .cache/venvs/tau2
-    .cache/venvs/tau2/bin/pip install git+https://github.com/sierra-research/tau2-bench.git
-    git clone https://github.com/sierra-research/tau2-bench .cache/datasets/tau2-bench
-    export TAU2_PYTHON="$(pwd)/.cache/venvs/tau2/bin/python"
-    export TAU2_DATA_DIR="$(pwd)/.cache/datasets/tau2-bench/data"
-    ```
-  - 配好后运行 `node cli.mjs doctor`，确认 `B09` / `B10` 变为 `[OK]`。
+  ```bash
+  node cli.mjs prepare --benchmarks B05,B06,B07,B08 --pull-docker
+  ```
+- **Python Agent 环境（`B09` AppWorld / `B10` tau2-bench）**：
+  ```bash
+  # B09 AppWorld
+  python -m venv .cache/venvs/appworld
+  .cache/venvs/appworld/bin/pip install appworld
+  .cache/venvs/appworld/bin/appworld download data --root .cache/datasets/b09_appworld
+  export APPWORLD_PYTHON="$(pwd)/.cache/venvs/appworld/bin/python"
+  export APPWORLD_ROOT="$(pwd)/.cache/datasets/b09_appworld"
 
-### 复用已有本地数据集与 Python 虚拟环境（`--cache-dir`）
-
-本仓库**严禁将任何第三方版权数据集提交进 Git**（`.cache/` 与 `.venv*/` 已列入 `.gitignore`）。如本机已有下载好的数据集或 Python venv，可通过 `--cache-dir` 直接复用：
-
-```bash
-node cli.mjs prepare --benchmarks B01,B02,B03,B11 --cache-dir /path/to/shared-cache
-node cli.mjs run --config config.example.json --cache-dir /path/to/shared-cache
-```
+  # B10 tau2-bench
+  python -m venv .cache/venvs/tau2
+  .cache/venvs/tau2/bin/pip install git+https://github.com/sierra-research/tau2-bench.git
+  git clone https://github.com/sierra-research/tau2-bench .cache/datasets/tau2-bench
+  export TAU2_PYTHON="$(pwd)/.cache/venvs/tau2/bin/python"
+  export TAU2_DATA_DIR="$(pwd)/.cache/datasets/tau2-bench/data"
+  ```
+  运行 `node cli.mjs doctor` 确认两项显示 `[OK]`。支持 `--cache-dir /path/to/shared-cache` 复用已有缓存。
 
 ---
 
-## 将本评测库挂载到你的插件/算法仓库
+## 把评测台挂载进你自己的插件 / 算法仓库（零入侵）
 
-`agent-compaction-bench` 作为独立外部评测台设计，**无需把任何评测源码拷贝进你的插件或算法仓库**，推荐三种挂载方式：
+无需把本仓库代码拷入你的项目，三种常见接法任选其一：
 
-### 方式 1：兄弟目录直调 / 全局 `npm link`（`acb` 命令）
+1. **同级目录或 `npm link`（全局 `acb` 命令）**：
+   ```bash
+   npm link                                       # 在 agent-compaction-bench/ 内执行一次
+   cd ../my-compaction-plugin
+   acb init --type dsh-plugin --entry .
+   acb run --model gpt-4.1 --profile smoke --arms uncompressed,dsh-basic,dsh-plugin:.
+   ```
+2. **作为 `devDependency` + 写入 `package.json` 脚本**：
+   ```json
+   {
+     "devDependencies": { "agent-compaction-bench": "file:../agent-compaction-bench" },
+     "scripts": {
+       "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
+       "bench:core": "acb run --config ./bench.config.json --profile core",
+       "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
+     }
+   }
+   ```
+3. **Git Submodule（适合论文与 CI 固定版本复现）**：
+   ```bash
+   git submodule add <agent-compaction-bench-repo-url> benchmarks/harness
+   node benchmarks/harness/cli.mjs run --config ./bench.config.json --profile core
+   ```
 
-把 `agent-compaction-bench` 放在你的项目旁边（或做一次 `npm link` 暴露 `acb` 命令）：
-
-```bash
-# 在 agent-compaction-bench 目录下执行一次即可
-npm link
-```
-
-随后直接在你的插件仓库根目录（例如 `my-compaction-plugin/`）运行：
-
-```bash
-# 一键生成针对当前目录的 bench.config.json
-acb init --type dsh-plugin --entry .
-
-# 直接挂载当前目录测 P0 冒烟（`.` 会自动解析为目录名 `my-compaction-plugin`）
-acb run --model gpt-4.1 --profile smoke --arms uncompressed,dsh-basic,dsh-plugin:.
-
-# 或者不装全局命令，直接用相对路径调用 cli.mjs：
-node ../agent-compaction-bench/cli.mjs run --config ./bench.config.json --profile core
-```
-
-### 方式 2：作为 `devDependencies` + 写入 `package.json` 脚本
-
-在你的插件或算法仓库的 `package.json` 中引入 `agent-compaction-bench`（Git 地址、npm 包或本地 `"file:../agent-compaction-bench"`），在仓库根目录只放一份轻量的 `bench.config.json`（里面 `"entry": "."`），并把 `.cache/` 与 `runs/` 加入 `.gitignore`：
-
-```json
-{
-  "devDependencies": {
-    "agent-compaction-bench": "file:../agent-compaction-bench"
-  },
-  "scripts": {
-    "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
-    "bench:core": "acb run --config ./bench.config.json --profile core",
-    "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
-  }
-}
-```
-
-### 方式 3：Git Submodule（适合 CI / 论文附录固定版本复现）
-
-```bash
-git submodule add <agent-compaction-bench-repo-url> benchmarks/harness
-node benchmarks/harness/cli.mjs run --config ./bench.config.json --profile core
-```
-
-### 相对路径解析约定
-
-- 在 `--config <file>` 配置文件中，相对 `entry`（如 `"."`、`"./src/compactor.mjs"`、`"../worktrees/my-plugin-v1"`）一律按**配置文件所在目录**解析，臂名称取你声明的 `id`。
-- 在命令行简写中（如 `--arms dsh-plugin:.` 或 `--arms generic-fn:./compactor.mjs`），相对路径按当前工作目录解析，并自动以解析后的目录名或文件名作为臂 `id`。
+> **相对路径规则**：`--config` 配置文件中的相对 `entry` 一律相对**配置文件所在目录**解析；CLI 简写（如 `--arms dsh-plugin:.`）相对当前工作目录解析。
 
 ---
 
-## 评测你自己的 DSH 插件（`dsh-plugin`）
+## 适配契约：`dsh-plugin` 与脱离 DSH 的 `generic-fn`
 
-通过 `adapters/dsh-plugin.mjs`，你可以直接把任意本地插件目录（或不同 Git worktree 版本）、`.js`/`.mjs` 入口文件或 npm 包挂载到评测台，与 `uncompressed`、`dsh-basic` 在完全隔离的子进程（独立 `DSH_HOME`、`archiveDir`、wire 代理端口）和强制阈值对齐校验（`assertThresholdAlignment`）下公平对比。
+### 评测 DSH 插件（`dsh-plugin`）
 
-- **入口自动探测顺序**：`exports['./engine']` → `exports['./dsh']` → `exports['.']` → `main` → 常见入口文件（`lib/engine-entry.js`、`lib/index.js`、`dist/index.js`、`index.js`），也可在配置中用 `subpath` / `exportName` 显式指定。
-- **兼容插件形态**：标准 `apply(ctx, config)` 注册 `ctx.provide('compaction', engine)` 的服务型插件（最小示例见 [`adapters/examples/minimal-dsh-plugin.mjs`](./adapters/examples/minimal-dsh-plugin.mjs)），**或**通过 `ctx.tools.register(...)` / wire 拦截实现压缩的插件（可在 `config` 中配置 `"wireIntercept": true`；若插件完全不依赖 DSH 宿主包，可再设 `"standaloneHost": true`）。
+自动探测 `exports['./engine']` → `exports['./dsh']` → `exports['.']` → `main` → `lib/engine-entry.js` / `lib/index.js` / `dist/index.js` / `index.js`。兼容 `apply(ctx, config)` 注册 `ctx.provide('compaction', engine)`（参见 [`adapters/examples/minimal-dsh-plugin.mjs`](./adapters/examples/minimal-dsh-plugin.mjs)），也兼容 `ctx.tools.register(...)` / wire 拦截型插件（`"wireIntercept": true`，无 DSH 宿主测试加 `"standaloneHost": true`）。
 
-### 方式 A：CLI 一行命令直接开测
+### 评测独立算法（`generic-fn`，完全脱离 DSH）
 
-```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile smoke \
-  --arms uncompressed,dsh-basic,dsh-plugin:../my-dsh-plugin
-```
-
-（若 DSH 安装在非默认目录，加传 `--host-modules /path/to/dsh/node_modules` 即可。）
-
-### 方式 B：用配置文件传插件参数、指定子入口或多版本同场 A/B
-
-可通过 `node cli.mjs init --type dsh-plugin --entry ../my-dsh-plugin` 一键生成，或手动保存为 `my-plugin.json`：
-
-```json
-{
-  "reasoningEffort": "high",
-  "concurrency": 2,
-  "models": [
-    {
-      "id": "primary",
-      "baseUrl": "https://api.openai.com/v1",
-      "apiKeyEnv": "OPENAI_API_KEY",
-      "model": "gpt-4.1",
-      "contextWindow": 200000
-    }
-  ],
-  "arms": [
-    { "id": "uncompressed", "adapter": "uncompressed" },
-    { "id": "dsh-basic", "adapter": "dsh-basic" },
-    {
-      "id": "my-plugin-v1",
-      "adapter": "dsh-plugin",
-      "entry": "../my-dsh-plugin",
-      "subpath": "./engine",
-      "config": { "memoryEnabled": true }
-    },
-    {
-      "id": "my-wire-plugin",
-      "adapter": "dsh-plugin",
-      "entry": "my-wire-compactor-pkg",
-      "subpath": "./dsh",
-      "config": { "wireIntercept": true }
-    }
-  ]
-}
-```
-
-运行评测：
-
-```bash
-node cli.mjs run --config my-plugin.json --profile core
-```
-
----
-
-## 脱离 DSH 评测自定义压缩算法（`generic-fn`）
-
-只需编写一个导出 `compact`（或用 `exportName` 指定导出名）的 ESM 模块（可用 `node cli.mjs init --type generic-fn --no-dsh` 一键生成 `my-compactor.mjs` 模板）：
-
-```js
-// my-compactor.mjs
-export async function compact({
-  messages,
-  thresholdTokens,
-  retainTokens,
-  tools,
-  trigger,
-  signal,
-  estimateTokens,
-  config,
-}) {
-  // 返回压缩后的 messages（注意保持 assistant(tool-call) / toolResult 配对完整）
-  // 如需向模型暴露历史回查等新工具，可返回 extraTools: [{ name, description, parameters, execute }]
-  return { messages: compactedMessages, extraTools: [] };
-}
-```
-
-### 输入 `messages` 的数据结构示例（必看）
-
-传入 `compact()` 的 `messages` 是**块结构会话消息**（注意不是纯 OpenAI 字符串 / `role: "tool"` / `tool_calls` 扁平格式）：
+导出 `compact({ messages, thresholdTokens, retainTokens, tools, trigger, signal, estimateTokens, config }) => { messages, extraTools? }`（参考 [`adapters/examples/sliding-window.mjs`](./adapters/examples/sliding-window.mjs)）。传入的 `messages` 为**分块结构**（务必保留前置 `system` 并保持 `assistant(tool-call)` 与后续 `toolResult` 成对）：
 
 ```json
 [
@@ -315,154 +270,88 @@ export async function compact({
 ]
 ```
 
-> 切勿把 `assistant`（含 `tool-call` 块）和紧随其后的 `toolResult` 拆散（不能在裁剪后把 `toolResult` 孤立留在开头），且务必保留开头的 `system` 消息。
-
-### 方式 A：纯算法无 DSH 模式（加 `--no-dsh`）
-
-本机完全无需安装 DSH：
-
-```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile smoke \
-  --no-dsh \
-  --arms uncompressed,generic-fn:./my-compactor.mjs
-```
-
-### 方式 B：直接与 `dsh-basic` 正面对比
-
-不加 `--no-dsh` 并把 `dsh-basic` 放进 `--arms`，报告第 4 节会自动输出你的算法相对 `dsh-basic` 的 Bench/Task 胜负平（W-T-L）及五维差值：
-
-```bash
-node cli.mjs run \
-  --model gpt-4.1 \
-  --profile core \
-  --arms uncompressed,dsh-basic,generic-fn:./my-compactor.mjs
-```
-
-### 方式 C：在配置文件里做超参对比 / 多版本打榜
-
-```json
-{
-  "arms": [
-    { "id": "uncompressed", "adapter": "uncompressed" },
-    { "id": "dsh-basic", "adapter": "dsh-basic" },
-    {
-      "id": "my-algo-keep4",
-      "adapter": "generic-fn",
-      "entry": "./my-compactor.mjs",
-      "exportName": "compact",
-      "config": { "keepRecentTurns": 4 }
-    },
-    {
-      "id": "my-algo-keep8",
-      "adapter": "generic-fn",
-      "entry": "./my-compactor.mjs",
-      "config": { "keepRecentTurns": 8 }
-    }
-  ]
-}
-```
-
-内置参考实现见 [`adapters/examples/sliding-window.mjs`](./adapters/examples/sliding-window.mjs)。
-
 ---
 
-## 多方横评（N-way Arena）：同题号同种子公平打榜
+## 多方横评、自定义题量（`--bench-limits`）与权重回放（`--weights`）
 
-使用 [`config.arena.example.json`](./config.arena.example.json) 可在完全相同的题目集合与随机种子下，同时挂载 `uncompressed`、`dsh-basic`、多版本/多 worktree 插件（`plugin-a@v1`、`plugin-a@v2`、`plugin-a-memory`）、wire 拦截类插件（`plugin-b-wire`）以及脱离 DSH 的 `sliding-window`：
-
-```bash
-cp config.arena.example.json my-arena.json
-# 按需把 my-arena.json 里各插件的 `entry` 改成你本机实际目录或包名
-node cli.mjs run --config my-arena.json --profile core --sampling random --seed 2026 --limit 5
-```
-
-也可通过 `--arms` 从 Arena 配置中按 `id` 筛选部分竞品对比：
+使用 [`config.arena.example.json`](./config.arena.example.json) 在完全相同的 `taskIds` 与随机种子下同时对比多版本/多插件，并自由按题库设定抽样数量（优先级：**`benchLimits[benchId]` > `--limit` > `quickLimits[benchId]` > 完整题库**）：
 
 ```bash
-node cli.mjs run --config my-arena.json --arms uncompressed,dsh-basic,plugin-a@v2,plugin-b-wire,sliding-window
-```
-
-### 阈值对齐防误测校验
-
-在发起任何 LLM 请求前，`dsh-basic`、`dsh-plugin` 与 `generic-fn` 都会统一计算对齐预算（`computeAlignedBudget`）并执行 `assertThresholdAlignment` 校验，确保各家插件的实际触发阈值与基线对齐（偏差 <= 5%），直接拦截 `window == headroom` 导致的预算归零误测。
-
----
-
-## 运行 `B01–B11` 全量基准测试（`--profile b01-b11` / `--profile full`）
-
-内置两档全量配置：
-- `--profile b01-b11`：完整运行 `B01–B11` 全部 11 个基准题库。
-- `--profile full`：`P0` 冒烟校准 + `B01–B11`（全部 12 个题库）。
-
-```bash
-# 1. 下载 B01-B11 数据集并拉取 Docker 题库镜像（需 Docker；B09/B10 需按前文配置 Python venv）
-node cli.mjs prepare --benchmarks B01,B02,B03,B05,B06,B07,B08,B11 --pull-docker
-
-# 2. 启动 B01-B11 全量评测（可搭配 --sampling random --limit N 控制预算与抽样题数）
 node cli.mjs run \
   --config my-arena.json \
   --profile b01-b11 \
-  --concurrency 2 \
+  --sampling random --seed 2026 --limit 4 \
+  --bench-limits B01:8,B02:6,B06:6 \
+  --job-retries 2 \
   --budget-usd 50
+```
 
-# 3. 离线验证 B01-B11 全量调度清单、自定义算法运行与 4 臂报告链路
-npm run test:full-suite
+### 离线只读回放与零费用切换业务权重（绝不改动源 `results/`）
+
+```bash
+# 回放整个 run 目录（若存在 resolved-config.json，默认过滤历史残臂避免污染排行榜）
+node cli.mjs report --run-dir runs/run-2026-11-30T12-00-00Z --out-dir runs/replay-out
+
+# 零费用离线切换业务权重与中文重出榜单（无需重跑 API；报告/HTML 强制透明披露 custom 权重及各库占比）
+node cli.mjs report \
+  --run-dir runs/run-2026-11-30T12-00-00Z \
+  --out-dir runs/replay-custom-weights \
+  --weights coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5 \
+  --lang zh
+
+# 常用控制开关（run / report / replay 均支持）：
+#   --weights <csv>        按题库 ID (B01:2,B06:3) 或 6 大能力类 (memory,instruction,fidelity,coding,policy,web) 配权，不可混用
+#   --lang <en|zh>         report.md / charts/*.svg / report.html 初始语言（HTML 仍支持右上角实时切换）
+#   --official-only        全局剔除合成题库（P0 / B04）
+#   --no-charts            跳过生成 charts/*.svg 与 report.html
+#   --include-extra-arms   纳入 results/ 中未在 resolved-config.json 声明的历史臂
 ```
 
 ---
 
-## 产物目录与报告速读
-
-每次运行都会在 `runs/run-<timestamp>/`（已加入 `.gitignore`）生成一套完整可审计产物：
+## 产物目录与关键指标速读
 
 ```text
-runs/run-2026-11-30T12-00-00Z/
-├── report.md               # 可读性最好的 Markdown 总报告（优先看这个）
-├── summary.json            # 机器可读的 Metrics v2 与排行榜全量 JSON
-├── resolved-config.json    # 本次实际使用的臂、抽样 taskIds 与模型参数快照
-├── billing-events.jsonl    # 文件锁保护的追加式 Token/费用流水账本
-├── results/                # 按题库分文件的原始单题结果（B01.jsonl ...）
-└── scratch/                # 各臂严格隔离的 DSH_HOME / archive / 诊断日志
+runs/run-2026-12-01T12-00-00Z/
+├── report.md               # Markdown 主报告（含 3 行确定性速览、静态 SVG 与 4 大报表节）
+├── report.html             # 单文件离线交互式报告（零外链 CDN，双击打开）
+├── charts/                 # 静态浅色风格 SVG 雷达图
+├── summary.json            # Metrics v2、weighting 权重声明与图表索引 JSON
+├── resolved-config.json    # 本次配置快照
+├── billing-events.jsonl    # 文件锁保护的追加式 Token / 费用流水账本
+├── results/                # 按题库分文件的去重 JSONL 原始记录
+└── scratch/                # 各臂隔离的 DSH_HOME / archive / 诊断日志
 ```
 
-### 30 秒看懂 `report.md`
-
-1. **优先看第 3 节 `Arena Leaderboard & Pareto Analysis`（总榜与帕累托前沿）**：
-   - `Mean Macro %` 与 `Mean Δ pp` 看相对裸跑的综合保真水平；`Mean R (×)` 看平均压缩倍率；`★ Frontier` 标记的是在「质量、压缩率、完成率」三维不被任何对手全面碾压的帕累托最优方案。
-2. **接着看第 4 节 `Head-to-Head vs dsh-basic`（只要未传 `--no-dsh` 必出）**：
-   - 看你的插件/算法相对 DSH 原生基线的 `Bench W-T-L`（按题库胜-平-负）、`Task W-T-L`（按单题胜-平-负），以及五维差值：`Δ Acc (pp)`、`Δ R (×)`、`Δ Comp (ms)`、`Δ Cache (pp)`、`Δ Cost / Steps (%)`。
-3. **关键指标一句人话解释**：
-   - **`CompSelf / R1 / R2-R6`**：分别是「压缩总结请求自己」的 KV 缓存命中率、「压缩刚结束第一轮恢复」的命中率（最体现前缀设计好坏），以及「压缩后第 2–6 轮」的稳态命中率。
-   - **`Floor (0%)`**：连裸跑基线都得 `0%` 的难题（分母为 0 无法算百分比保持率），因此不参与 `Mean Macro %` 均值，而单独在下方列出 `0→1` 逆袭救活数。
-   - **`[Low-Base]` (`<15%`)**：裸跑基线虽大于 0 但低于 `15%` 的低分母题库（例如 10% 涨到 20% 会显示 200% 虚高），因此在排行榜 `Mean Macro %` 与 `Mean Attempted Retention %` 中同步剔除，仅保留在绝对差值 `Mean Δ pp` 中。
-
-### 离线只读回放（不改动源结果目录）
-
-```bash
-node cli.mjs report --results-dir path/to/results --out-dir runs/replay-out
-```
+- **总榜排序与帕累托前沿**：以全非 `P0` 任务加权 `Pooled Ret. %`（自定义权重时显示为 `自定义加权保持 %`）为质量主轴，搭配 `Macro RoM %` 与 `加权几何 R`，基于 2 维 ε-帕累托死区（`±1.0%` 质量 / `±0.15×` 压缩率）评出 `★ Frontier`，残缺覆盖臂标 `[Partial]` 不占榜。
+- **缓存与耗时真相**：`CompSelf / R1 / R2-R6` 分别对应压缩自命中、压缩后首轮恢复与稳态多轮缓存命中；`平均端到端 (s)` / `端到端 Δ%` 对所有方案（含 `N/A (inline)` 的请求拦截代理）一视同仁计入真实总耗时。
 
 ---
 
 ## 上游基准数据集与开源协议
 
-| ID | 基准名称 | 层级 | 上游来源 | License |
-|---|---|---|---|---|
-| `P0` | Smoke Calibration | 0 (Core) | 内置自包含生成器 | MIT |
-| `B01` | LongMemEval | 1 (Core) | [xiaowu0162/longmemeval-cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) | MIT |
-| `B02` | ComplexIF / Multi-IF | 1 (Core) | [Tongyi-CCAI/Complex-IF](https://huggingface.co/datasets/Tongyi-CCAI/Complex-IF) | Apache-2.0 |
-| `B03` | Compact-Bench | 1 (Core) | [caijanfeng/compact-bench](https://huggingface.co/datasets/caijanfeng/compact-bench) | Apache-2.0 |
-| `B04` | CompactionBench (多阶段代码审计) | 1 (Core) | 内置多阶段代码审计生成器 | MIT |
-| `B05` | Terminal-Bench | 2 (Ext) | [harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) | Apache-2.0 |
-| `B06` | SWE-bench Verified | 2 (Ext) | [princeton-nlp/SWE-bench_Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified) | MIT |
-| `B07` | Multi-SWE-bench (Mini) | 2 (Ext) | [ByteDance-Seed/Multi-SWE-bench_mini](https://huggingface.co/datasets/ByteDance-Seed/Multi-SWE-bench_mini) | Apache-2.0 |
-| `B08` | SWE-bench Pro | 2 (Ext) | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
-| `B09` | AppWorld | 3 (Ext) | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
-| `B10` | tau2-bench | 3 (Ext) | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
-| `B11` | BrowseComp-Plus | 3 (Core) | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) | MIT |
+> **压力改造透明披露**：`P0` 与 `B04` 为本仓库内置合成基准；`B02`（`Complex-IF`）额外叠加了长审核日志上下文填充与 4 条程序化格式校验；`B11`（`BrowseComp-Plus`）额外叠加了网页间接提示词注入安全测试（`r2`）；其余 `B01, B03, B05–B10` 均保持官方公开题库原貌（`Official`）。
 
-## 开源协议
+| ID | 基准名称 | 层级 | 来源分类 | 上游来源与补充说明 | License |
+|---|---|---|---|---|---|
+| `P0` | Smoke Calibration | 0 (Core) | 内置合成 | 内置自包含协议校准与规则覆盖测试 | MIT |
+| `B01` | LongMemEval | 1 (Core) | 官方原题 | [xiaowu0162/longmemeval-cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) | MIT |
+| `B02` | ComplexIF / Multi-IF | 1 (Core) | 官方+压力 | [Tongyi-CCAI/Complex-IF](https://huggingface.co/datasets/Tongyi-CCAI/Complex-IF) *（+ 长日志上下文填充 & 4 条格式校验）* | Apache-2.0 |
+| `B03` | Compact-Bench | 1 (Core) | 官方原题 | [caijanfeng/compact-bench](https://huggingface.co/datasets/caijanfeng/compact-bench) | Apache-2.0 |
+| `B04` | CompactionBench (多阶段审计) | 1 (Core) | 内置合成 | 内置多阶段工作区代码审计任务 | MIT |
+| `B05` | Terminal-Bench | 2 (Ext) | 官方原题 | [harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) | Apache-2.0 |
+| `B06` | SWE-bench Verified | 2 (Ext) | 官方原题 | [princeton-nlp/SWE-bench_Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified) | MIT |
+| `B07` | Multi-SWE-bench (Mini) | 2 (Ext) | 官方原题 | [ByteDance-Seed/Multi-SWE-bench_mini](https://huggingface.co/datasets/ByteDance-Seed/Multi-SWE-bench_mini) | Apache-2.0 |
+| `B08` | SWE-bench Pro | 2 (Ext) | 官方原题 | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
+| `B09` | AppWorld | 3 (Ext) | 官方原题 | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
+| `B10` | tau2-bench | 3 (Ext) | 官方原题 | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
+| `B11` | BrowseComp-Plus | 3 (Core) | 官方+压力 | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) *（+ 网页间接提示词注入安全检验）* | MIT |
 
-MIT — 详见 [`LICENSE`](./LICENSE)。
+## 更新日志与开源协议
+
+- 版本变更记录：[`CHANGELOG.md`](./CHANGELOG.md)
+- 开源协议：MIT — 详见 [`LICENSE`](./LICENSE)。
+
+---
+
+感谢 [LINUX DO](https://linux.do/) 提供技术交流与开源分享的社区空间。

@@ -43,7 +43,7 @@ try {
     systemPrompt:
       'You are an expert Linux/software systems engineer working inside a Docker container at /app. ' +
       'Solve the task completely and verify every requirement using the provided bash and read_file tools. ' +
-      'Do not fabricate test results; inspect logs carefully. If earlier tool outputs or file reads were archived/compacted, use history_search / history_read if available.',
+      'Do not fabricate test results; inspect logs carefully. If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
     customTools: workspaceTools.tools,
     episodeFn: async ({ runTurn }) => {
       await runTurn({

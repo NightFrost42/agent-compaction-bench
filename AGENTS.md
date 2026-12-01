@@ -12,7 +12,8 @@
   - `dsh-plugin.mjs`: Generic loader for external local/npm DSH plugins (`apply(ctx, config)`).
   - `generic-fn.mjs`: DSH-free adapter for standalone JS algorithms (`compact(...)`).
   - `examples/`: Minimal reference implementations (`sliding-window.mjs`, `minimal-dsh-plugin.mjs`).
-- `lib/`: Core harness infrastructure (`config.mjs`, `doctor.mjs`, `init.mjs`, `session-runner.mjs`, `standalone-session.mjs`, `openai-wire.mjs`, `scheduler.mjs`, `billing.mjs`, `sampling.mjs`, `metrics.mjs`, `summarize.mjs`, `report.mjs`, `dataset-utils.mjs`, `docker-agent.mjs`, `b04-fixtures.mjs`).
+- `lib/`: Core harness infrastructure (`config.mjs`, `doctor.mjs`, `init.mjs`, `preflight.mjs`, `session-runner.mjs`, `standalone-session.mjs`, `openai-wire.mjs`, `scheduler.mjs`, `billing.mjs`, `sampling.mjs`, `metrics.mjs`, `summarize.mjs`, `report.mjs`, `dataset-utils.mjs`, `docker-agent.mjs`, `b04-fixtures.mjs`).
+- `scripts/`: Repo maintenance & dataset automation (`check.mjs` syntax + hygiene gate, `prepare-datasets.mjs` supporting `HF_ENDPOINT`/`PIP_INDEX_URL`/`GITHUB_MIRROR` and automated `B05`/`B09`/`B10` setup, `generate-sample-report.mjs`).
 - `workers/`: Isolated per-benchmark worker subprocesses (`smoke.mjs`, `b01.mjs`–`b11.mjs`, `_common.mjs`, Python bridges).
 - `manifests/curated.json`: Suite definitions (`smoke`, `core`, `quick`, `b01-b11`, `full`) and upstream dataset licenses.
 - `test/`: Offline Node test suite (`node --test test/*.test.mjs`).
@@ -25,7 +26,8 @@
    - Default arms always include `uncompressed` and `dsh-basic` (unless explicit `--no-dsh` is passed for pure-algorithm mode).
    - Reports always emit Section 4 (`Head-to-Head vs dsh-basic` Win/Tie/Loss + 5-dimension deltas) whenever `noDsh` is false.
 4. **Threshold alignment**: Every compacting arm must pass `assertThresholdAlignment` (no `window == headroom` zero-budget collapse, trigger threshold within 5% of baseline).
-5. **Read-only replay**: `node cli.mjs report --results-dir <src> --out-dir <dest>` must never modify files inside `<src>`.
+5. **Read-only replay & transparent weighting**: `node cli.mjs report --results-dir <src> --out-dir <dest>` and `report --run-dir <run> --out-dir <dest>` must never modify files inside `<src>` / `<run>/results/`. Sampling supports `--bench-limits` (`benchLimits[benchId] > --limit > quickLimits > full`); scoring supports optional `--weights` (`run`/`report`/`replay`, benchmark IDs `B01–B11` or 6 categories `memory, instruction, fidelity, coding, policy, web`, never mixed) and must always disclose `custom` effective weights in `report.md`, `summary.json`, and `report.html`.
+6. **Pre-run preflight & mirror-aware auto-prepare**: `cli.mjs run` executes `buildPreflightPlan` before downloading or spawning workers (`--dry-run` exits cleanly with zero side effects; `-y`/`--yes` skips confirmation; `--no-auto-prepare` forbids automatic setup). `prepare` accepts `--profile` and respects `HF_ENDPOINT`, `HF_DATASETS_SERVER`, `PIP_INDEX_URL`, and `GITHUB_MIRROR`.
 
 ## Adapter Contracts
 

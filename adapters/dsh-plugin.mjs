@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   CompactionAdapter,
   acquirePluginProcessLock,
@@ -12,6 +14,188 @@ import {
   inspectSessionCompactionState,
   releasePluginProcessLock,
 } from './base.mjs';
+
+function allocateFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function interpolateTemplate(val, vars) {
+  if (typeof val === 'string') {
+    const numMatch = /^\{\{num:([a-zA-Z0-9_]+)\}\}$/.exec(val.trim());
+    if (numMatch) {
+      const n = Number(vars[numMatch[1]]);
+      return Number.isFinite(n) ? n : 0;
+    }
+    return val.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, k) => String(vars[k] ?? ''));
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => interpolateTemplate(item, vars));
+  }
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = interpolateTemplate(v, vars);
+    }
+    return out;
+  }
+  return val;
+}
+
+function localHttpRequest({ url, method = 'GET', headers = {}, body = null, timeoutMs = 240000 }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port: u.port ? Number(u.port) : 80,
+        path: `${u.pathname}${u.search}`,
+        method,
+        headers,
+        timeout: timeoutMs,
+      },
+      (upRes) => resolve(upRes),
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`Loopback HTTP timeout (${timeoutMs}ms)`));
+    });
+    req.on('error', reject);
+    if (body && body.length > 0) req.write(body);
+    req.end();
+  });
+}
+
+function readLocalHttpJson(url, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.get(
+      {
+        hostname: u.hostname,
+        port: u.port ? Number(u.port) : 80,
+        path: `${u.pathname}${u.search}`,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          if ((res.statusCode ?? 500) >= 200 && (res.statusCode ?? 500) < 300) {
+            try {
+              resolve({ ok: true, status: res.statusCode, data: text ? JSON.parse(text) : null });
+            } catch {
+              resolve({ ok: true, status: res.statusCode, data: text });
+            }
+          } else {
+            resolve({ ok: false, status: res.statusCode ?? 500, data: text });
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`Loopback HTTP timeout (${timeoutMs}ms)`)));
+    req.on('error', reject);
+  });
+}
+
+async function startWireProxyHop({
+  wireBaseUrl,
+  proxyPort,
+  routePrefix = '/',
+  sessionHeader = null,
+  sessionId = null,
+  extraHeaders = null,
+  getBypass,
+  redact = (s) => String(s ?? ''),
+}) {
+  const normPrefix = routePrefix === '/' || !routePrefix
+    ? '/'
+    : `/${String(routePrefix).replace(/^\/+|\/+$/g, '')}/`;
+
+  const hopServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const reqBuf = Buffer.concat(chunks);
+    const rawUrl = req.url || '/chat/completions';
+    const restPath = rawUrl.startsWith('/v1/') ? rawUrl.slice(3) : rawUrl === '/v1' ? '' : rawUrl;
+
+    const fwdHeaders = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const kl = k.toLowerCase();
+      if (['host', 'content-length', 'connection', 'transfer-encoding'].includes(kl)) continue;
+      fwdHeaders[k] = v;
+    }
+    if (reqBuf.length > 0) {
+      fwdHeaders['content-length'] = String(reqBuf.length);
+    }
+
+    const bypass = Boolean(getBypass?.());
+    let targetUrl;
+    if (bypass) {
+      targetUrl = `${wireBaseUrl}${restPath}`;
+    } else {
+      if (sessionHeader && sessionId) {
+        fwdHeaders[sessionHeader] = String(sessionId);
+      }
+      if (extraHeaders && typeof extraHeaders === 'object') {
+        for (const [hk, hv] of Object.entries(extraHeaders)) {
+          if (hv !== undefined && hv !== null) fwdHeaders[hk] = String(hv);
+        }
+      }
+      targetUrl = `http://127.0.0.1:${proxyPort}${normPrefix}${wireBaseUrl}${restPath}`;
+    }
+
+    try {
+      const upResp = await localHttpRequest({
+        url: targetUrl,
+        method: req.method,
+        headers: fwdHeaders,
+        body: reqBuf.length ? reqBuf : null,
+        timeoutMs: 240000,
+      });
+      const outHeaders = {};
+      for (const [k, v] of Object.entries(upResp.headers)) {
+        if (['transfer-encoding', 'content-length', 'content-encoding'].includes(k.toLowerCase())) continue;
+        if (v !== undefined) outHeaders[k] = v;
+      }
+      res.writeHead(upResp.statusCode ?? 200, outHeaders);
+      for await (const chunk of upResp) {
+        if (!res.destroyed) res.write(chunk);
+      }
+      if (!res.destroyed) res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: redact(err?.message ?? String(err)) } }));
+      } else if (!res.destroyed) {
+        res.end();
+      }
+    }
+  });
+
+  const hopPort = await new Promise((resolve, reject) => {
+    hopServer.once('error', reject);
+    hopServer.listen(0, '127.0.0.1', () => {
+      const addr = hopServer.address();
+      resolve(addr && typeof addr === 'object' ? addr.port : 0);
+    });
+  });
+
+  return {
+    hopPort,
+    overrideBaseURL: `http://127.0.0.1:${hopPort}`,
+    close() {
+      try { hopServer.closeAllConnections?.(); } catch {}
+      try { hopServer.close(); } catch {}
+    },
+  };
+}
 
 function pickPackageEntry(pkgDir, pkgJson, explicitSubpath = null) {
   const trySubpath = (sub) => {
@@ -189,10 +373,18 @@ export class DshPluginAdapter extends CompactionAdapter {
     this._savedEnv = [];
     this._disposers = [];
     this._locked = false;
+    this._bypassProxy = false;
+    this._wireProxy = null;
   }
 
   get requiresDshHost() {
-    return this.armSpec.config?.standaloneHost ? false : true;
+    if (this.armSpec.config?.standaloneHost) return false;
+    if (this.armSpec.config?.wireProxy?.mountPlugin === false) return false;
+    return true;
+  }
+
+  setTurnMode({ autoCompactBeforeStep } = {}) {
+    this._bypassProxy = autoCompactBeforeStep === false;
   }
 
   _setEnv(key, val) {
@@ -209,8 +401,186 @@ export class DshPluginAdapter extends CompactionAdapter {
     }
   }
 
+  async _launchWireProxy({ wp, resolved, budget, ctx }) {
+    const proxyPort = await allocateFreePort();
+    const thresholdFraction = Number(wp.thresholdFraction ?? 0.45);
+    if (!Number.isFinite(thresholdFraction) || thresholdFraction <= 0 || thresholdFraction > 1) {
+      throw Object.assign(
+        new Error(
+          `THRESHOLD_ALIGNMENT_ERROR [${this.id}]: wireProxy.thresholdFraction must be in (0, 1], got ${wp.thresholdFraction}.`,
+        ),
+        { code: 'THRESHOLD_ALIGNMENT_ERROR' },
+      );
+    }
+    const maxLimitStr = wp.configTemplate?.compress?.maxContextLimit;
+    if (typeof maxLimitStr === 'string' && maxLimitStr.trim().endsWith('%')) {
+      const cfgFrac = Number.parseFloat(maxLimitStr) / 100;
+      if (Number.isFinite(cfgFrac) && Math.abs(cfgFrac - thresholdFraction) > 0.01) {
+        throw Object.assign(
+          new Error(
+            `THRESHOLD_ALIGNMENT_ERROR [${this.id}]: wireProxy.thresholdFraction (${thresholdFraction}) differs from configTemplate.compress.maxContextLimit ("${maxLimitStr}") by >1%.`,
+          ),
+          { code: 'THRESHOLD_ALIGNMENT_ERROR' },
+        );
+      }
+    }
+    const modelContextLimit = Math.max(4096, Math.round(budget.expectedThresholdTokens / thresholdFraction));
+    const sessionId = ctx.runId ?? ctx.session?.id ?? 'bench';
+    const configPath = path.join(ctx.scratchDir, 'wire-proxy.json');
+    const vars = {
+      port: proxyPort,
+      configPath,
+      wirePort: ctx.wirePort ?? 0,
+      wireBaseUrl: ctx.wireBaseUrl ?? '',
+      scratchDir: ctx.scratchDir,
+      sessionId,
+      thresholdTokens: budget.expectedThresholdTokens,
+      retainTokens: budget.expectedRetainTokens,
+      contextWindow: budget.controlledContextWindow,
+      modelContextLimit,
+    };
+
+    if (wp.configTemplate && typeof wp.configTemplate === 'object') {
+      const renderedCfg = interpolateTemplate(wp.configTemplate, vars);
+      fs.writeFileSync(configPath, JSON.stringify(renderedCfg, null, 2), 'utf8');
+    }
+
+    const baseDir = resolved.packageDir ?? (resolved.isFileUrl ? path.dirname(fileURLToPath(resolved.specifier)) : process.cwd());
+    const scriptRaw = String(wp.script ?? '').trim();
+    if (!scriptRaw) throw new Error(`Arm "${this.id}" wireProxy requires a non-empty \`script\`.`);
+    const scriptPath = path.isAbsolute(scriptRaw) ? scriptRaw : path.resolve(baseDir, scriptRaw);
+    if (!fs.existsSync(scriptPath)) {
+      throw new Error(`Arm "${this.id}" wireProxy script not found: ${scriptPath}`);
+    }
+
+    const args = Array.isArray(wp.args) ? interpolateTemplate(wp.args, vars).map(String) : [];
+    const xdgBase = path.join(ctx.scratchDir, 'proxy-xdg');
+    for (const sub of ['config', 'cache', 'state', 'data']) {
+      fs.mkdirSync(path.join(xdgBase, sub), { recursive: true });
+    }
+    const extraEnv = wp.env && typeof wp.env === 'object' ? interpolateTemplate(wp.env, vars) : {};
+    const childEnv = {
+      ...process.env,
+      XDG_CONFIG_HOME: path.join(xdgBase, 'config'),
+      XDG_CACHE_HOME: path.join(xdgBase, 'cache'),
+      XDG_STATE_HOME: path.join(xdgBase, 'state'),
+      XDG_DATA_HOME: path.join(xdgBase, 'data'),
+      NO_PROXY: '127.0.0.1,localhost',
+      ...extraEnv,
+    };
+    if (wp.directLoopback !== false) {
+      delete childEnv.HTTP_PROXY;
+      delete childEnv.HTTPS_PROXY;
+      delete childEnv.http_proxy;
+      delete childEnv.https_proxy;
+      delete childEnv.NODE_USE_ENV_PROXY;
+    }
+
+    const redact = ctx.redact ?? ((s) => String(s ?? ''));
+    let logs = '';
+    const appendLog = (chunk) => {
+      logs += chunk.toString();
+      if (logs.length > 65536) logs = logs.slice(-32768);
+    };
+
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      cwd: baseDir,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    child.stdout?.on('data', appendLog);
+    child.stderr?.on('data', appendLog);
+
+    let exitedCode = null;
+    child.once('exit', (code) => { exitedCode = code ?? 1; });
+
+    this._disposers.push(async () => {
+      if (child.exitCode === null && !child.killed) {
+        try { child.kill('SIGTERM'); } catch {}
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
+            resolve();
+          }, 1200);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
+      }
+    });
+
+    if (wp.healthPath) {
+      const healthPath = String(wp.healthPath).startsWith('/') ? wp.healthPath : `/${wp.healthPath}`;
+      const deadline = Date.now() + Number(wp.readyTimeoutMs ?? 25000);
+      let ready = false;
+      let lastHealthErr = '';
+      while (Date.now() < deadline) {
+        if (exitedCode !== null) {
+          throw new Error(`wireProxy exited early (${exitedCode}):\n${redact(logs).slice(-1500)}`);
+        }
+        try {
+          const r = await readLocalHttpJson(`http://127.0.0.1:${proxyPort}${healthPath}`, 1500);
+          if (r.ok) {
+            ready = true;
+            break;
+          }
+          lastHealthErr = `HTTP ${r.status}`;
+        } catch (err) {
+          lastHealthErr = err?.message ?? String(err);
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!ready) {
+        throw new Error(`wireProxy failed health check at ${healthPath} (${lastHealthErr}):\n${redact(logs).slice(-1500)}`);
+      }
+    }
+
+    if (wp.attachEnvVar) {
+      this._setEnv(String(wp.attachEnvVar), `http://127.0.0.1:${proxyPort}`);
+    }
+
+    let hop = null;
+    if (ctx.wireBaseUrl) {
+      hop = await startWireProxyHop({
+        wireBaseUrl: ctx.wireBaseUrl,
+        proxyPort,
+        routePrefix: wp.routePrefix ?? '/',
+        sessionHeader: wp.sessionHeader ?? null,
+        sessionId,
+        extraHeaders: wp.headers ?? null,
+        getBypass: () => this._bypassProxy,
+        redact,
+      });
+      this._disposers.push(() => hop.close());
+    }
+
+    const statusPath = wp.statusPath ? interpolateTemplate(String(wp.statusPath), vars) : null;
+    this._wireProxy = {
+      port: proxyPort,
+      statusPath,
+      modelContextLimit,
+      thresholdFraction,
+      expectedThresholdTokens: budget.expectedThresholdTokens,
+      getLogs: () => redact(logs),
+    };
+
+    return {
+      overrideBaseURL: hop?.overrideBaseURL ?? null,
+      extraHeaders: wp.extraHeaders ?? {},
+      modelContextLimit,
+      thresholdFraction,
+    };
+  }
+
   async mount(ctx) {
-    const resolved = resolvePluginEntry(this.armSpec.entry, { subpath: this.armSpec.subpath ?? null });
+    const cfg = this.armSpec.config ?? {};
+    const skipPluginImport = cfg.wireProxy?.mountPlugin === false;
+    const resolved = skipPluginImport && cfg.wireProxy
+      ? (() => {
+          const raw = String(this.armSpec.entry ?? '').trim();
+          const abs = raw ? path.resolve(raw) : process.cwd();
+          return { specifier: pathToFileURL(abs).href, isFileUrl: true, packageDir: abs };
+        })()
+      : resolvePluginEntry(this.armSpec.entry, { subpath: this.armSpec.subpath ?? null });
     acquirePluginProcessLock({ id: this.id, adapter: this.type, entry: resolved.specifier });
     this._locked = true;
 
@@ -219,7 +589,6 @@ export class DshPluginAdapter extends CompactionAdapter {
       fs.mkdirSync(dshHomeDir, { recursive: true });
       this._setEnv('DSH_HOME', dshHomeDir);
 
-      const cfg = this.armSpec.config ?? {};
       if (cfg.env && typeof cfg.env === 'object') {
         for (const [k, v] of Object.entries(cfg.env)) {
           this._setEnv(k, v);
@@ -229,7 +598,7 @@ export class DshPluginAdapter extends CompactionAdapter {
       this.meterFn = createTokenMeter();
       this.registeredTools = new Map();
       this.scratchDir = ctx.scratchDir;
-      this.wireInterceptMode = Boolean(cfg.wireIntercept);
+      this.wireInterceptMode = Boolean(cfg.wireIntercept || cfg.wireProxy);
 
       const requestedHeadroom = cfg.headroomTokens !== undefined && cfg.headroomTokens !== null
         ? Number(cfg.headroomTokens)
@@ -244,6 +613,47 @@ export class DshPluginAdapter extends CompactionAdapter {
         retainTokens: cfg.retainTokens ?? null,
         headroomTokens: requestedHeadroom,
       });
+
+      let wireProxyInfo = null;
+      if (cfg.wireProxy && typeof cfg.wireProxy === 'object') {
+        wireProxyInfo = await this._launchWireProxy({
+          wp: cfg.wireProxy,
+          resolved,
+          budget,
+          ctx,
+        });
+      }
+
+      if (skipPluginImport && wireProxyInfo) {
+        const actualThresholdTokens = Math.round(wireProxyInfo.modelContextLimit * wireProxyInfo.thresholdFraction);
+        const actualRetainTokens = budget.expectedRetainTokens;
+        assertThresholdAlignment({
+          armId: this.id,
+          expectedThresholdTokens: budget.expectedThresholdTokens,
+          actualThresholdTokens,
+          expectedRetainTokens: budget.expectedRetainTokens,
+          actualRetainTokens,
+        });
+        this.engine = null;
+        this.contextWindow = budget.controlledContextWindow;
+        this.thresholdTokens = actualThresholdTokens;
+        this.retainTokens = actualRetainTokens;
+        return {
+          armName: this.id,
+          adapterType: this.type,
+          engine: null,
+          registeredTools: this.registeredTools,
+          meterFn: this.meterFn,
+          contextWindow: this.contextWindow,
+          thresholdTokens: this.thresholdTokens,
+          retainTokens: this.retainTokens,
+          wireInterceptMode: true,
+          overrideBaseURL: wireProxyInfo.overrideBaseURL,
+          extraHeaders: wireProxyInfo.extraHeaders,
+          setTurnMode: (m) => this.setTurnMode(m),
+          emit: this._emit,
+        };
+      }
 
       const pluginMod = await import(resolved.specifier);
       const exportTarget = this.armSpec.exportName
@@ -265,6 +675,7 @@ export class DshPluginAdapter extends CompactionAdapter {
       delete pluginConfig.env;
       delete pluginConfig.wireIntercept;
       delete pluginConfig.standaloneHost;
+      delete pluginConfig.wireProxy;
 
       const compat = createCompatContext({
         ctx,
@@ -367,6 +778,11 @@ export class DshPluginAdapter extends CompactionAdapter {
         thresholdTokens: this.thresholdTokens,
         retainTokens: this.retainTokens,
         wireInterceptMode: this.wireInterceptMode,
+        ...(wireProxyInfo ? {
+          overrideBaseURL: wireProxyInfo.overrideBaseURL,
+          extraHeaders: wireProxyInfo.extraHeaders,
+        } : {}),
+        setTurnMode: (m) => this.setTurnMode(m),
         emit: this._emit,
       };
     } catch (err) {
@@ -414,6 +830,37 @@ export class DshPluginAdapter extends CompactionAdapter {
     if (fs.existsSync(auditRejectDir)) {
       out.auditRejectCount = fs.readdirSync(auditRejectDir).filter((f) => f.endsWith('.json') || f.endsWith('.txt')).length;
     }
+    if (this._wireProxy?.statusPath) {
+      try {
+        const resp = await readLocalHttpJson(`http://127.0.0.1:${this._wireProxy.port}${this._wireProxy.statusPath}`, 3000);
+        if (resp.ok && resp.data && typeof resp.data === 'object') {
+          const st = resp.data;
+          out.wireProxyStatus = st;
+          const cntCandidates = [
+            st?.compactionCount,
+            st?.foldCount,
+            st?.compressCount,
+            st?.stats?.compressions,
+            st?.stats?.folds,
+            st?.session?.foldCount,
+            st?.session?.compactionCount,
+            Array.isArray(st?.folds) ? st.folds.length : null,
+          ].filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+          if (cntCandidates.length > 0) {
+            out.wireProxyCompactionCount = Math.max(...cntCandidates);
+          }
+          const wallCandidates = [
+            st?.totalCompactionWallMs,
+            st?.compactionWallMs,
+            st?.stats?.totalCompactionMs,
+            st?.stats?.compactionWallMs,
+          ].filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+          if (wallCandidates.length > 0) {
+            out.wireProxyCompactionWallMs = Math.max(...wallCandidates);
+          }
+        }
+      } catch {}
+    }
     if (!this.wireInterceptMode && this.thresholdTokens && ctx.peakMeterTokens >= this.thresholdTokens && ctx.compactionCount === 0) {
       try {
         const finalM = this.meterFn.measure(ctx.session);
@@ -442,6 +889,8 @@ export class DshPluginAdapter extends CompactionAdapter {
     }
     this._restoreEnv();
     this.engine = null;
+    this._wireProxy = null;
+    this._bypassProxy = false;
     if (this._locked) {
       releasePluginProcessLock(this.id);
       this._locked = false;

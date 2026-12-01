@@ -101,15 +101,35 @@ export function estimateFullMessageTokens(msg) {
   return tokens + HOST_ROLE_OVERHEAD;
 }
 
-export function createTokenMeter() {
+/**
+ * Estimate prompt token overhead contributed by tool schema definitions declared in `request/header`.
+ */
+export function estimateToolDefsTokens(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return 0;
+  return Math.ceil(JSON.stringify(tools).length / HOST_CHARS_PER_TOKEN) + tools.length * HOST_BLOCK_OVERHEAD;
+}
+
+export function createTokenMeter({ includeTools = true } = {}) {
   return {
     measure(s) {
       const nodes = s.surface.nodes.map((seq) => {
         const t = estimateFullMessageTokens(s.deriveEventMessage(s.eventAt(seq)));
         return { seq, tokens: t, heuristicTokens: t };
       });
-      const totalTokens = nodes.reduce((n, x) => n + x.tokens, 0);
-      return { nodes, totalTokens, surfaceTokens: totalTokens };
+      const surfaceTokens = nodes.reduce((n, x) => n + x.tokens, 0);
+      let toolsTokens = 0;
+      if (includeTools && typeof s?.eventAt === 'function') {
+        const scanCap = Math.min(5, Number(s.seq ?? 5));
+        for (let i = 0; i < scanCap; i++) {
+          const ev = s.eventAt(i);
+          if (ev?.type === 'request/header' && Array.isArray(ev.data?.header?.tools)) {
+            toolsTokens = estimateToolDefsTokens(ev.data.header.tools);
+            break;
+          }
+        }
+      }
+      const totalTokens = surfaceTokens + toolsTokens;
+      return { nodes, surfaceTokens, toolsTokens, totalTokens };
     },
     estimateMessage(msg) {
       return estimateFullMessageTokens(msg);

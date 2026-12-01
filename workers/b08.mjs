@@ -46,7 +46,7 @@ try {
     systemPrompt:
       `You are an expert ${item.repo_language} software engineer working in /app inside an isolated Linux Docker container. ` +
       `Use read_file and bash to investigate the multi-file codebase, satisfy all issue requirements and interface specifications, edit cleanly, and run relevant tests. ` +
-      `If earlier reads or test logs were archived/compacted, use history_search / history_read if available.`,
+      'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
     customTools: workspaceTools.tools,
     episodeFn: async ({ runTurn }) => {
       const reqBlock = item.requirements ? `\n\n### Requirements\n${item.requirements}` : '';

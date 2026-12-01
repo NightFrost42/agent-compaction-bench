@@ -56,7 +56,7 @@ const rec = await runIsolatedArm({
   systemPrompt:
     'You are a helpful personal AI assistant with long-term memory across past chat sessions. ' +
     'Pay close attention to session dates, chronological order, and knowledge updates where newer facts supersede older ones. ' +
-    'If details from earlier sessions were compacted or archived, use history_search / history_read tools if available.',
+    'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
   episodeFn: async ({ session, runTurn, host }) => {
     let turnNum = 1;
     for (let i = 0; i < (item.haystack_sessions ?? []).length; i++) {

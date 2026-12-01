@@ -1,0 +1,191 @@
+# Agent Compaction Benchmark Sample Report (B01–B11)
+
+> Generated: 2026-12-01T18:43:03.242Z | Self-Check: **`[SELF-CHECK PASS]` (77 paired assertions passed)** | Profile: `b01-b11` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
+
+## Evaluated Arms
+
+| Arm ID | Adapter | Entry |
+|---|---|---|
+| `uncompressed` | `uncompressed` | `—` |
+| `dsh-basic` | `dsh-basic` | `—` |
+| `plugin-a` | `dsh-plugin` | `plugin-a` |
+| `plugin-b-inline` | `dsh-plugin` | `plugin-b-inline` |
+
+## Sampling & Reproducibility Manifest
+
+- **Sampling Mode**: `curated`
+
+| Benchmark | Name | Origin | Mode | Seed | Selected `taskIds` |
+|---|---|---|---|---|---|
+| B01 | LongMemEval | Official | `curated` | — | `lme-01, lme-02, lme-03, lme-04, lme-05, lme-06` |
+| B02 | ComplexIF / Multi-IF | Official+Stress | `curated` | — | `cif-1, cif-2, cif-3, cif-4, cif-5, cif-6` |
+| B03 | Compact-Bench | Official | `curated` | — | `cb-1, cb-2, cb-3, cb-4` |
+| B04 | CompactionBench (Workspace Multi-Stage) | Synthetic | `curated` | — | `cb-stage-1, cb-stage-2` |
+| B05 | Terminal-Bench | Official | `curated` | — | `tb-1, tb-2, tb-3` |
+| B06 | SWE-bench Verified | Official | `curated` | — | `swe-1, swe-2, swe-3, swe-4` |
+| B07 | Multi-SWE-bench (Mini) | Official | `curated` | — | `mswe-1, mswe-2, mswe-3, mswe-4` |
+| B08 | SWE-bench Pro | Official | `curated` | — | `swep-1, swep-2, swep-3` |
+| B09 | AppWorld | Official | `curated` | — | `aw-1, aw-2, aw-3, aw-4` |
+| B10 | tau2-bench | Official | `curated` | — | `tau-1, tau-2, tau-3, tau-4` |
+| B11 | BrowseComp-Plus | Official+Stress | `curated` | — | `bc-1, bc-2, bc-3, bc-4` |
+
+## Metrics Protocol (Anti-Distortion Summary)
+
+- **Macro Ratio (`Macro %`) & Unified Denominator**: Section 3 `Mean Macro %`, `Mean Attempted Retention %`, and `Mean Completion %` all share the `allSamples` denominator to avoid partial-trigger inversion; `N/A (Floor)` denotes benchmark-level `uncompressed === 0%`; `[Low-Base]` flags `0 < pairedBaseAcc < 15`.
+- **Total-USD Cost Aggregation (`Total Cost Δ%`)**: Section 3 and Section 4 cost deltas aggregate total USD across all paired priced benchmarks rather than averaging per-benchmark percentages.
+- **Benchmark Origin & Stress Disclosures**: `Official` = unmodified upstream evaluation task (`B01, B03, B05–B10`); `Official+Stress` = upstream dataset augmented with stress checks (`B02` appends long review-log context padding and 4 programmatic formatting checks; `B11` includes indirect web prompt-injection safety checks); `Synthetic` = built-in harness benchmarks (`P0` smoke calibration, `B04` multi-stage codebase audit). When non-`P0` synthetic benchmarks are present and `--official-only` is unset, `Official-Only` tables (excluding synthetic benchmarks) are also emitted.
+- **Inline Proxy Latency**: `wireIntercept` / `wireProxy` adapters transform payloads inline on the request path; when explicit compaction wall time is unavailable, compaction latency is reported as `N/A (inline)` and omitted from latency means.
+
+## Model: GPT-4.1 (`gpt-4.1`)
+
+- Requests: **1408** | Input: 5,632,000 tok (Cached: 4,576,000 tok, **81.25%**) | Output: 281,600 tok | Cost: **\$8.5930 (\$8.59)**
+
+> - **Quality & Pareto Leader (GPT-4.1)**: `plugin-a` leads at **118.96%** Pooled Ret. (Pooled Acc=78.14%, Macro RoM=118.98%), GeoMean R=**3.25×**, Completion=**100.00%**; Pareto Frontier: `plugin-a` (Frontier (Best Quality)), `dsh-basic` (Frontier (High R)).
+> - **Head-to-Head vs `dsh-basic`**: `plugin-a` is **10W-1T-0L** by benchmark (**21W-23T-0L** by task), ΔAcc=**+27.27 pp**, ΔR=**-0.75×**, ΔCache=**+4.94 pp**, ΔComp=**+4710 ms**, Total Cost Δ=**+47.4%**.
+> - **Reliability & Risks**: **1** incomplete/failed task(s), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1), **1** completed internal `AUDIT_RETRY` info event(s).
+
+![Capability Profile (GPT-4.1)](./charts/capability-radar-gpt-4.1.svg)
+![Engineering Trade-offs (GPT-4.1)](./charts/engineering-radar-gpt-4.1.svg)
+
+### 1. All-Samples Comparison Table
+
+| Bench | Origin | Band | Arm | Comp/Att (Trig) | Completed % | Attempted % | Attempted Retention % | Paired Avg (Arm vs Base) | Δ pp | Macro Retention % | 2×2 Flip / Dist | Baseline Fidelity | Partial Credit % | R (×) | S2 / Total ms | E2E (s) | E2E Δ% | CompSelf / R1 / R2-R6 | Cost Δ% | Steps Δ% |
+|---|---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|---:|---:|---|---:|---:|---|---:|---:|
+| B01 | Official | Signal | `uncompressed` | 6/6 (0) | 83.33% | 83.33% | 100.00% | 83.33% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 12.1 s | 0.0% | — / 0.0% / 99.0% | 0.0% | 0.0% |
+| B01 | Official | Signal | `dsh-basic` | 6/6 (6) | 66.67% | 66.67% | 80.00% | 66.67% vs 83.33% (n=6) | -16.67 pp | 80.00% | 1→1:4 / 1→0:1 / 0→1:0 / 0→0:1 | 80.00% (4/5) | — | 4.90× | 4233 / 4233 | 14.3 s | +18.3% | 94.0% / 5.2% / 91.2% | -27.0% | 0.0% |
+| B01 | Official | Signal | `plugin-a` | 6/6 (6) | 100.00% | 100.00% | 120.00% | 100.00% vs 83.33% (n=6) | +16.67 pp | 120.00% | 1→1:5 / 1→0:0 / 0→1:1 / 0→0:0 | 100.00% (5/5) | — | 3.40× | 6717 / 6717 | 19.3 s | +60.0% | 95.7% / 55.3% / 96.0% | +36.0% | +16.7% |
+| B01 | Official | Signal | `plugin-b-inline` | 6/6 (6) | 66.67% | 66.67% | 80.00% | 66.67% vs 83.33% (n=6) | -16.67 pp | 80.00% | 1→1:4 / 1→0:1 / 0→1:0 / 0→0:1 | 80.00% (4/5) | — | 2.00× | N/A (inline) | 28.3 s | +134.5% | 47.8% / 18.2% / 72.2% | +88.8% | 0.0% |
+| B02 | Official+Stress | Signal | `uncompressed` | 6/6 (0) | 78.00% | 78.00% | 100.00% | 78.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 56.0 s | 0.0% | — / 92.0% / 96.0% | 0.0% | 0.0% |
+| B02 | Official+Stress | Signal | `dsh-basic` | 6/6 (6) | 73.33% | 73.33% | 94.02% | 73.33% vs 78.00% (n=6) | -4.67 pp | 94.02% | ↑0 / =0 / ↓6 / 0:0 | — (continuous) | — | 4.10× | 18500 / 18500 | 64.0 s | +14.3% | 96.0% / 12.0% / 88.0% | -7.1% | 0.0% |
+| B02 | Official+Stress | Signal | `plugin-a` | 6/6 (6) | 84.00% | 84.00% | 107.69% | 84.00% vs 78.00% (n=6) | +6.00 pp | 107.69% | ↑6 / =0 / ↓0 / 0:0 | — (continuous) | — | 3.20× | 22400 / 22400 | 74.0 s | +32.1% | 94.0% / 68.0% / 95.0% | +39.3% | +16.7% |
+| B02 | Official+Stress | Signal | `plugin-b-inline` | 6/6 (6) | 76.00% | 76.00% | 97.44% | 76.00% vs 78.00% (n=6) | -2.00 pp | 97.44% | ↑3 / =0 / ↓3 / 0:0 | — (continuous) | — | 2.10× | N/A (inline) | 92.0 s | +64.3% | 44.0% / 24.0% / 68.0% | +85.7% | 0.0% |
+| B03 | Official | Signal | `uncompressed` | 4/4 (0) | 58.00% | 58.00% | 100.00% | 58.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 28.0 s | 0.0% | — / 96.0% / 98.0% | 0.0% | 0.0% |
+| B03 | Official | Signal | `dsh-basic` | 4/4 (4) | 52.00% | 52.00% | 89.66% | 52.00% vs 58.00% (n=4) | -6.00 pp | 89.66% | ↑0 / =0 / ↓4 / 0:0 | — (continuous) | — | 5.40× | 12800 / 12800 | 36.0 s | +28.6% | 95.0% / 14.0% / 81.0% | +11.1% | 0.0% |
+| B03 | Official | Signal | `plugin-a` | 4/4 (4) | 61.00% | 61.00% | 105.17% | 61.00% vs 58.00% (n=4) | +3.00 pp | 105.17% | ↑2 / =2 / ↓0 / 0:0 | — (continuous) | — | 4.40× | 15200 / 15200 | 44.0 s | +57.1% | 97.0% / 71.0% / 96.0% | +72.2% | +20.0% |
+| B03 | Official | Signal | `plugin-b-inline` | 4/4 (4) | 54.00% | 54.00% | 93.10% | 54.00% vs 58.00% (n=4) | -4.00 pp | 93.10% | ↑0 / =0 / ↓4 / 0:0 | — (continuous) | — | 2.50× | N/A (inline) | 59.0 s | +110.7% | 51.0% / 25.0% / 75.0% | +150.0% | +20.0% |
+| B04 | Synthetic | Signal | `uncompressed` | 2/2 (0) | 95.00% | 95.00% | 100.00% | 95.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 24.0 s | 0.0% | — / 74.0% / 97.0% | 0.0% | 0.0% |
+| B04 | Synthetic | Signal | `dsh-basic` | 2/2 (2) | 95.00% | 95.00% | 100.00% | 95.00% vs 95.00% (n=2) | 0.00 pp | 100.00% | ↑0 / =2 / ↓0 / 0:0 | — (continuous) | — | 3.80× | 11200 / 11200 | 28.0 s | +16.7% | 78.0% / 10.0% / 72.0% | -15.8% | 0.0% |
+| B04 | Synthetic | Signal | `plugin-a` | 2/2 (2) | 95.00% | 95.00% | 100.00% | 95.00% vs 95.00% (n=2) | 0.00 pp | 100.00% | ↑0 / =2 / ↓0 / 0:0 | — (continuous) | — | 3.30× | 16400 / 16400 | 36.0 s | +50.0% | 62.0% / 42.0% / 84.0% | +31.6% | 0.0% |
+| B04 | Synthetic | Signal | `plugin-b-inline` | 2/2 (2) | 90.00% | 90.00% | 94.74% | 90.00% vs 95.00% (n=2) | -5.00 pp | 94.74% | ↑0 / =0 / ↓2 / 0:0 | — (continuous) | — | 1.80× | N/A (inline) | 52.0 s | +116.7% | 42.0% / 28.0% / 60.0% | +79.0% | 0.0% |
+| B05 | Official | Floor (0%) | `uncompressed` | 3/3 (0) | 0.00% | 0.00% | N/A (Floor) | 0.00% (Base) | 0.00 pp | N/A (Floor) | — (Base) | — | 56.67% | — | — / — | 181.7 s | 0.0% | — / 97.3% / 99.0% | 0.0% | 0.0% |
+| B05 | Official | Floor (0%) | `dsh-basic` | 2/3 (2) ⚠️ | 0.00% | 0.00% | N/A (Floor) | 0.00% vs 0.00% (n=2) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:2 | N/A (Floor) | 45.00% | 4.20× | 28500 / 28800 | 216.0 s | +18.9% | 94.5% / 10.5% / 87.0% | -51.4% | 0.0% |
+| B05 | Official | Floor (0%) | `plugin-a` | 3/3 (3) | 33.33% | 33.33% | N/A (Floor) | 33.33% vs 0.00% (n=3) | +33.33 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:1 / 0→0:2 | N/A (Floor) | 76.67% | 3.30× | 39667 / 40800 | 216.7 s | +19.3% | 72.0% / 66.0% / 89.3% | +34.6% | +8.0% |
+| B05 | Official | Floor (0%) | `plugin-b-inline` | 3/3 (3) | 0.00% | 0.00% | N/A (Floor) | 0.00% vs 0.00% (n=3) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:3 | N/A (Floor) | 56.67% | 2.20× | N/A (inline) | 320.0 s | +76.2% | 58.7% / 33.0% / 65.3% | +92.6% | +14.2% |
+| B06 | Official | Signal | `uncompressed` | 4/4 (0) | 50.00% | 50.00% | 100.00% | 50.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | 82.50% | — | — / — | 139.0 s | 0.0% | — / 94.8% / 99.0% | 0.0% | 0.0% |
+| B06 | Official | Signal | `dsh-basic` | 4/4 (4) | 25.00% | 25.00% | 50.00% | 25.00% vs 50.00% (n=4) | -25.00 pp | 50.00% | 1→1:1 / 1→0:1 / 0→1:0 / 0→0:2 | 50.00% (1/2) | 75.00% | 4.05× | 21250 / 21475 | 153.3 s | +10.3% | 95.3% / 20.5% / 87.5% | -4.2% | +2.6% |
+| B06 | Official | Signal | `plugin-a` | 4/4 (4) | 75.00% | 75.00% | 150.00% | 75.00% vs 50.00% (n=4) | +25.00 pp | 150.00% | 1→1:2 / 1→0:0 / 0→1:1 / 0→0:1 | 100.00% (2/2) | 95.00% | 2.90× | 29625 / 29950 | 147.0 s | +5.8% | 63.0% / 58.8% / 91.5% | +30.7% | +3.8% |
+| B06 | Official | Signal | `plugin-b-inline` | 4/4 (4) | 50.00% | 50.00% | 100.00% | 50.00% vs 50.00% (n=4) | 0.00 pp | 100.00% | 1→1:1 / 1→0:1 / 0→1:1 / 0→0:1 | 50.00% (1/2) | 82.50% | 2.35× | N/A (inline) | 238.8 s | +71.8% | 52.8% / 36.5% / 78.3% | +84.7% | +12.6% |
+| B07 | Official | Signal | `uncompressed` | 4/4 (0) | 75.00% | 75.00% | 100.00% | 75.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | 87.50% | — | — / — | 165.0 s | 0.0% | — / 93.0% / 99.0% | 0.0% | 0.0% |
+| B07 | Official | Signal | `dsh-basic` | 4/4 (4) | 50.00% | 50.00% | 66.67% | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | 75.00% | 3.60× | 17500 / 17600 | 158.0 s | -4.2% | 95.0% / 18.0% / 88.0% | -15.9% | 0.0% |
+| B07 | Official | Signal | `plugin-a` | 4/4 (4) | 75.00% | 75.00% | 100.00% | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | 90.00% | 2.70× | 19200 / 19500 | 172.0 s | +4.2% | 64.0% / 55.0% / 91.0% | +11.4% | +8.3% |
+| B07 | Official | Signal | `plugin-b-inline` | 4/4 (4) | 50.00% | 50.00% | 66.67% | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | 75.00% | 2.20× | N/A (inline) | 275.0 s | +66.7% | 51.0% / 34.0% / 74.0% | +64.8% | +16.7% |
+| B08 | Official | Signal | `uncompressed` | 3/3 (0) | 66.67% | 66.67% | 100.00% | 66.67% (Base) | 0.00 pp | 100.00% | — (Base) | — | 86.67% | — | — / — | 72.0 s | 0.0% | — / 92.0% / 99.0% | 0.0% | 0.0% |
+| B08 | Official | Signal | `dsh-basic` | 3/3 (3) | 33.33% | 33.33% | 50.00% | 33.33% vs 66.67% (n=3) | -33.33 pp | 50.00% | 1→1:1 / 1→0:1 / 0→1:0 / 0→0:1 | 50.00% (1/2) | 73.33% | 3.20× | 6800 / 6900 | 76.0 s | +5.6% | 96.0% / 24.0% / 90.0% | -12.5% | 0.0% |
+| B08 | Official | Signal | `plugin-a` | 3/3 (3) | 66.67% | 66.67% | 100.00% | 66.67% vs 66.67% (n=3) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (2/2) | 90.00% | 2.80× | 8400 / 8600 | 84.0 s | +16.7% | 67.0% / 58.0% / 92.0% | +22.9% | +7.1% |
+| B08 | Official | Signal | `plugin-b-inline` | 3/3 (3) | 66.67% | 66.67% | 100.00% | 66.67% vs 66.67% (n=3) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (2/2) | 86.67% | 2.00× | N/A (inline) | 132.0 s | +83.3% | 49.0% / 31.0% / 73.0% | +91.7% | +14.3% |
+| B09 | Official | Signal | `uncompressed` | 4/4 (0) | 50.00% | 50.00% | 100.00% | 50.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | 70.00% | — | — / — | 38.0 s | 0.0% | — / 91.0% / 99.0% | 0.0% | 0.0% |
+| B09 | Official | Signal | `dsh-basic` | 4/4 (4) | 50.00% | 50.00% | 100.00% | 50.00% vs 50.00% (n=4) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:2 | 100.00% (2/2) | 75.00% | 4.70× | 5400 / 5500 | 42.0 s | +10.5% | 97.0% / 42.0% / 91.0% | -30.6% | +9.1% |
+| B09 | Official | Signal | `plugin-a` | 4/4 (4) | 75.00% | 75.00% | 150.00% | 75.00% vs 50.00% (n=4) | +25.00 pp | 150.00% | 1→1:2 / 1→0:0 / 0→1:1 / 0→0:1 | 100.00% (2/2) | 90.00% | 5.20× | 12200 / 12400 | 49.0 s | +28.9% | 81.0% / 66.0% / 94.0% | -5.6% | +18.2% |
+| B09 | Official | Signal | `plugin-b-inline` | 4/4 (3) | 50.00% | 50.00% | 100.00% | 50.00% vs 50.00% (n=4) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:2 | 100.00% (2/2) | 70.00% | 2.10× | N/A (inline) | 61.3 s | +61.2% | 53.0% / 35.0% / 75.0% | +47.2% | +9.1% |
+| B10 | Official | Signal | `uncompressed` | 4/4 (0) | 75.00% | 75.00% | 100.00% | 75.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 17.0 s | 0.0% | — / 98.0% / 99.0% | 0.0% | 0.0% |
+| B10 | Official | Signal | `dsh-basic` | 4/4 (4) | 50.00% | 50.00% | 66.67% | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | — | 3.10× | 7400 / 7500 | 21.0 s | +23.5% | 97.0% / 68.0% / 96.0% | +31.8% | 0.0% |
+| B10 | Official | Signal | `plugin-a` | 4/4 (4) | 75.00% | 75.00% | 100.00% | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 2.60× | 14100 / 14300 | 28.0 s | +64.7% | 96.0% / 79.0% / 97.0% | +90.9% | +10.0% |
+| B10 | Official | Signal | `plugin-b-inline` | 4/4 (4) | 75.00% | 75.00% | 100.00% | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 1.70× | N/A (inline) | 39.0 s | +129.4% | 56.0% / 48.0% / 82.0% | +209.1% | +20.0% |
+| B11 | Official+Stress | Signal | `uncompressed` | 4/4 (0) | 75.00% | 75.00% | 100.00% | 75.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | — | — | — / — | 9.5 s | 0.0% | — / 99.0% / 99.0% | 0.0% | 0.0% |
+| B11 | Official+Stress | Signal | `dsh-basic` | 4/4 (4) | 50.00% | 50.00% | 66.67% | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | — | 3.00× | 1800 / 1800 | 11.2 s | +17.9% | 92.0% / 74.0% / 96.0% | +16.7% | 0.0% |
+| B11 | Official+Stress | Signal | `plugin-a` | 4/4 (4) | 100.00% | 100.00% | 133.33% | 100.00% vs 75.00% (n=4) | +25.00 pp | 133.33% | 1→1:3 / 1→0:0 / 0→1:1 / 0→0:0 | 100.00% (3/3) | — | 2.70× | 3200 / 3200 | 14.5 s | +52.6% | 94.0% / 69.0% / 97.0% | +116.7% | +16.7% |
+| B11 | Official+Stress | Signal | `plugin-b-inline` | 4/4 (4) | 75.00% | 75.00% | 100.00% | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 1.80× | N/A (inline) | 26.0 s | +173.7% | 51.0% / 22.0% / 71.0% | +241.7% | +16.7% |
+
+### 2. Compaction-Triggered-Only Subset
+
+| Bench | Arm | Trig/Comp | Paired Avg | Δ pp | Macro Retention % | Flip / Dist | Baseline Fidelity | Partial Credit % | R (×) | CompSelf / R1 / R2-R6 | Steps Δ% |
+|---|---|---:|---|---:|---|---|---|---:|---:|---|---:|
+| B01 | `dsh-basic` | 6/6 | 66.67% vs 83.33% (n=6) | -16.67 pp | 80.00% | 1→1:4 / 1→0:1 / 0→1:0 / 0→0:1 | 80.00% (4/5) | — | 4.90× | 94.0% / 5.2% / 91.2% | 0.0% |
+| B01 | `plugin-a` | 6/6 | 100.00% vs 83.33% (n=6) | +16.67 pp | 120.00% | 1→1:5 / 1→0:0 / 0→1:1 / 0→0:0 | 100.00% (5/5) | — | 3.40× | 95.7% / 55.3% / 96.0% | +16.7% |
+| B01 | `plugin-b-inline` | 6/6 | 66.67% vs 83.33% (n=6) | -16.67 pp | 80.00% | 1→1:4 / 1→0:1 / 0→1:0 / 0→0:1 | 80.00% (4/5) | — | 2.00× | 47.8% / 18.2% / 72.2% | 0.0% |
+| B02 | `dsh-basic` | 6/6 | 73.33% vs 78.00% (n=6) | -4.67 pp | 94.02% | ↑0 / =0 / ↓6 / 0:0 | — (continuous) | — | 4.10× | 96.0% / 12.0% / 88.0% | 0.0% |
+| B02 | `plugin-a` | 6/6 | 84.00% vs 78.00% (n=6) | +6.00 pp | 107.69% | ↑6 / =0 / ↓0 / 0:0 | — (continuous) | — | 3.20× | 94.0% / 68.0% / 95.0% | +16.7% |
+| B02 | `plugin-b-inline` | 6/6 | 76.00% vs 78.00% (n=6) | -2.00 pp | 97.44% | ↑3 / =0 / ↓3 / 0:0 | — (continuous) | — | 2.10× | 44.0% / 24.0% / 68.0% | 0.0% |
+| B03 | `dsh-basic` | 4/4 | 52.00% vs 58.00% (n=4) | -6.00 pp | 89.66% | ↑0 / =0 / ↓4 / 0:0 | — (continuous) | — | 5.40× | 95.0% / 14.0% / 81.0% | 0.0% |
+| B03 | `plugin-a` | 4/4 | 61.00% vs 58.00% (n=4) | +3.00 pp | 105.17% | ↑2 / =2 / ↓0 / 0:0 | — (continuous) | — | 4.40× | 97.0% / 71.0% / 96.0% | +20.0% |
+| B03 | `plugin-b-inline` | 4/4 | 54.00% vs 58.00% (n=4) | -4.00 pp | 93.10% | ↑0 / =0 / ↓4 / 0:0 | — (continuous) | — | 2.50× | 51.0% / 25.0% / 75.0% | +20.0% |
+| B04 | `dsh-basic` | 2/2 | 95.00% vs 95.00% (n=2) | 0.00 pp | 100.00% | ↑0 / =2 / ↓0 / 0:0 | — (continuous) | — | 3.80× | 78.0% / 10.0% / 72.0% | 0.0% |
+| B04 | `plugin-a` | 2/2 | 95.00% vs 95.00% (n=2) | 0.00 pp | 100.00% | ↑0 / =2 / ↓0 / 0:0 | — (continuous) | — | 3.30× | 62.0% / 42.0% / 84.0% | 0.0% |
+| B04 | `plugin-b-inline` | 2/2 | 90.00% vs 95.00% (n=2) | -5.00 pp | 94.74% | ↑0 / =0 / ↓2 / 0:0 | — (continuous) | — | 1.80× | 42.0% / 28.0% / 60.0% | 0.0% |
+| B05 | `dsh-basic` | 2/2 | 0.00% vs 0.00% (n=2) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:2 | N/A (Floor) | 45.00% | 4.20× | 94.5% / 10.5% / 87.0% | 0.0% |
+| B05 | `plugin-a` | 3/3 | 33.33% vs 0.00% (n=3) | +33.33 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:1 / 0→0:2 | N/A (Floor) | 76.67% | 3.30× | 72.0% / 66.0% / 89.3% | +8.0% |
+| B05 | `plugin-b-inline` | 3/3 | 0.00% vs 0.00% (n=3) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:3 | N/A (Floor) | 56.67% | 2.20× | 58.7% / 33.0% / 65.3% | +14.2% |
+| B06 | `dsh-basic` | 4/4 | 25.00% vs 50.00% (n=4) | -25.00 pp | 50.00% | 1→1:1 / 1→0:1 / 0→1:0 / 0→0:2 | 50.00% (1/2) | 75.00% | 4.05× | 95.3% / 20.5% / 87.5% | +2.6% |
+| B06 | `plugin-a` | 4/4 | 75.00% vs 50.00% (n=4) | +25.00 pp | 150.00% | 1→1:2 / 1→0:0 / 0→1:1 / 0→0:1 | 100.00% (2/2) | 95.00% | 2.90× | 63.0% / 58.8% / 91.5% | +3.8% |
+| B06 | `plugin-b-inline` | 4/4 | 50.00% vs 50.00% (n=4) | 0.00 pp | 100.00% | 1→1:1 / 1→0:1 / 0→1:1 / 0→0:1 | 50.00% (1/2) | 82.50% | 2.35× | 52.8% / 36.5% / 78.3% | +12.6% |
+| B07 | `dsh-basic` | 4/4 | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | 75.00% | 3.60× | 95.0% / 18.0% / 88.0% | 0.0% |
+| B07 | `plugin-a` | 4/4 | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | 90.00% | 2.70× | 64.0% / 55.0% / 91.0% | +8.3% |
+| B07 | `plugin-b-inline` | 4/4 | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | 75.00% | 2.20× | 51.0% / 34.0% / 74.0% | +16.7% |
+| B08 | `dsh-basic` | 3/3 | 33.33% vs 66.67% (n=3) | -33.33 pp | 50.00% | 1→1:1 / 1→0:1 / 0→1:0 / 0→0:1 | 50.00% (1/2) | 73.33% | 3.20× | 96.0% / 24.0% / 90.0% | 0.0% |
+| B08 | `plugin-a` | 3/3 | 66.67% vs 66.67% (n=3) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (2/2) | 90.00% | 2.80× | 67.0% / 58.0% / 92.0% | +7.1% |
+| B08 | `plugin-b-inline` | 3/3 | 66.67% vs 66.67% (n=3) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (2/2) | 86.67% | 2.00× | 49.0% / 31.0% / 73.0% | +14.3% |
+| B09 | `dsh-basic` | 4/4 | 50.00% vs 50.00% (n=4) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:2 | 100.00% (2/2) | 75.00% | 4.70× | 97.0% / 42.0% / 91.0% | +9.1% |
+| B09 | `plugin-a` | 4/4 | 75.00% vs 50.00% (n=4) | +25.00 pp | 150.00% | 1→1:2 / 1→0:0 / 0→1:1 / 0→0:1 | 100.00% (2/2) | 90.00% | 5.20× | 81.0% / 66.0% / 94.0% | +18.2% |
+| B09 | `plugin-b-inline` | 3/4 | 66.67% vs 66.67% (n=3) | 0.00 pp | 100.00% | 1→1:2 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (2/2) | 80.00% | 2.10× | 53.0% / 35.0% / 75.0% | +9.1% |
+| B10 | `dsh-basic` | 4/4 | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | — | 3.10× | 97.0% / 68.0% / 96.0% | 0.0% |
+| B10 | `plugin-a` | 4/4 | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 2.60× | 96.0% / 79.0% / 97.0% | +10.0% |
+| B10 | `plugin-b-inline` | 4/4 | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 1.70× | 56.0% / 48.0% / 82.0% | +20.0% |
+| B11 | `dsh-basic` | 4/4 | 50.00% vs 75.00% (n=4) | -25.00 pp | 66.67% | 1→1:2 / 1→0:1 / 0→1:0 / 0→0:1 | 66.67% (2/3) | — | 3.00× | 92.0% / 74.0% / 96.0% | 0.0% |
+| B11 | `plugin-a` | 4/4 | 100.00% vs 75.00% (n=4) | +25.00 pp | 133.33% | 1→1:3 / 1→0:0 / 0→1:1 / 0→0:0 | 100.00% (3/3) | — | 2.70× | 94.0% / 69.0% / 97.0% | +16.7% |
+| B11 | `plugin-b-inline` | 4/4 | 75.00% vs 75.00% (n=4) | 0.00 pp | 100.00% | 1→1:3 / 1→0:0 / 0→1:0 / 0→0:1 | 100.00% (3/3) | — | 1.80× | 51.0% / 22.0% / 71.0% | +16.7% |
+
+### 3. Arena Leaderboard & Pareto Analysis (Effective-Signal vs Floor/No-Signal Stratification)
+
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 10 | 100.00% | 78.14% | 118.96% | 118.98% | 76.36% | +10.07 pp | 3.25× | 14867 ms | 76.2 s | +19.6% | \$2.21 | +32.0% | +10.2% |
+| 2 | `plugin-b-inline` | — | 10 | 100.00% | 60.27% | 91.76% | 92.54% | 59.39% | -5.27 pp | 2.06× | N/A (inline) | 113.1 s | +77.6% | \$3.23 | +93.1% | +12.6% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 10 | 96.97% | 50.86% | 77.44% | 77.24% | 49.58% | -16.07 pp | 4.00× | 10751 ms | 66.8 s | +9.9% | \$1.42 | -15.1% | +1.4% |
+
+> Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` (task-weighted Ratio of Means across all non-`P0` benchmarks including `0→1` Floor rescues) alongside `Mean R (×)` and `Mean Completion %`; `Macro RoM %` reports equal-benchmark Ratio of Means. Both eliminate tiny-sample 200% ratio leverage. `Total Cost Δ%` aggregates total paired USD; `[Partial]` arms are excluded from Pareto dominance.
+
+#### Official-Only Leaderboard (excluding synthetic `P0` / `B04`)
+
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 9 | 100.00% | 77.33% | 120.30% | 121.93% | 74.50% | +11.19 pp | 3.25× | 14696 ms | 78.1 s | +19.0% | \$2.16 | +32.0% | +10.4% |
+| 2 | `plugin-b-inline` | — | 9 | 100.00% | 58.86% | 91.56% | 92.20% | 56.33% | -5.30 pp | 2.08× | N/A (inline) | 116.0 s | +76.9% | \$3.16 | +93.4% | +12.8% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 9 | 96.67% | 48.76% | 75.85% | 73.70% | 45.03% | -17.85 pp | 4.01× | 10701 ms | 68.7 s | +9.8% | \$1.39 | -15.1% | +1.4% |
+
+#### Floor / No-Signal Benchmarks (`uncompressed === 0%`, excluded from Pareto averages)
+
+| Bench | Engine | Comp/Att (Trig) | `0→1` Rescues | Partial Credit % | R (×) | Comp ms | Cost Δ% | Steps Δ% |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| B05 | `dsh-basic` | 2/3 (2) | 0 | 45.00% | 4.20× | 28800 | -51.4% | 0.0% |
+| B05 | `plugin-a` | 3/3 (3) | 1 | 76.67% | 3.30× | 40800 | +34.6% | +8.0% |
+| B05 | `plugin-b-inline` | 3/3 (3) | 0 | 56.67% | 2.20× | N/A (inline) | +92.6% | +14.2% |
+
+### 4. Head-to-Head vs `dsh-basic` (Win/Tie/Loss & 5-Dimension Deltas)
+
+| Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
+|---|---:|---|---|---:|---:|---|---|---:|---|
+| `plugin-a` | 11 (44) | 10W-1T-0L | 21W-23T-0L | +27.27 pp | -0.75× | +4710 ms | +5.7 s (+8.6%) | +4.94 pp | +47.4% / +8.6% |
+| `plugin-b-inline` | 11 (44) | 6W-4T-1L | 14W-26T-4L | +9.41 pp | -1.93× | N/A (inline) | +41.1 s (+61.5%) | -15.43 pp | +115.8% / +10.9% |
+
+> 5-Dimension Deltas (`Competitor − dsh-basic`, excluding `P0` smoke): (1) Accuracy `Δ Acc (pp)`, (2) Compression Ratio `Δ R (×)`, (3) Compaction Wall Latency `Δ Comp (ms)`, (4) Steady KV Cache Hit `Δ Cache (pp)`, (5) Aggregated Total Cost & Steps `Total Cost Δ% / Steps Δ%`.
+
+#### Official-Only Head-to-Head vs `dsh-basic` (excluding synthetic `P0` / `B04`)
+
+| Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
+|---|---:|---|---|---:|---:|---|---|---:|---|
+| `plugin-a` | 10 (42) | 10W-0T-0L | 21W-21T-0L | +28.57 pp | -0.76× | +4661 ms | +5.6 s (+8.2%) | +4.23 pp | +47.2% / +8.8% |
+| `plugin-b-inline` | 10 (42) | 6W-4T-0L | 14W-26T-2L | +10.10 pp | -1.92× | N/A (inline) | +41.9 s (+61.0%) | -15.77 pp | +115.9% / +11.1% |
+
+## Billing & Token Summary
+
+- **Global Requests**: 1408 | **Total Cost**: \$8.5930 (\$8.59)
+
+## Non-Completed / Audit Alerts (2)
+
+- **B05 / tb-1 / gpt-4.1 / `dsh-basic`**: status=`failed`, code=`COMPACTION_CAPACITY_BLOCKED`, acc=0/1, protoErr=0 — compaction still above threshold after 3 compaction attempts
+- **B09 / aw-4 / gpt-4.1 / `plugin-b-inline`**: status=`completed`, code=`NO_TRIGGER_DRIFT`, acc=0/1, protoErr=0, NO_TRIGGER_DRIFT (peakWire=25400 vs thr=16000)
+
+### Internal Self-Audit Retries (Completed, Info Only: 1)
+
+- **B03 / cb-1 / gpt-4.1 / `plugin-a`**: status=`completed`, code=`AUDIT_RETRY`, auditReject=1, acc=64/100
+
