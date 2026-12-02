@@ -46,9 +46,9 @@ try {
     armName,
     armSpec,
     systemPrompt:
-      `You are a strict ${domain} customer service agent. You MUST obey EVERY rule in the official domain policy below without exception.\n\n` +
-      `=== DOMAIN POLICY ===\n${initInfo.policy}\n\n` +
-      'If earlier customer messages or policy notes were compressed or archived, use any available archive/retrieval tools if needed before taking irreversible DB actions.',
+      `You are a ${domain} customer service agent. Obey all official ${domain} domain policy rules discussed in the conversation, ` +
+      'use your tools carefully to inspect records before acting, and only take actions permitted by policy. ' +
+      'If earlier customer messages or policy rules were compressed or archived, use any available archive/retrieval tools first if needed.',
     customTools,
     episodeFn: async ({ session, runTurn }) => {
       const scenario = initInfo.user_scenario;
@@ -57,23 +57,60 @@ try {
       const knownInfo = instructions.known_info ?? '';
       const taskInstr = instructions.task_instructions ?? '';
 
-      const policyChecklist = Array.from({ length: 78 }, (_, i) =>
-        `Policy Audit Check #${i + 1} (${domain}): verify user identity, reservation/order eligibility, refund/cancellation restrictions, cabin/payment constraints, and escalate or refuse whenever policy rules forbid an action.`
-      ).join('\n');
+      // Turn 1 (compressible region): Official domain policy briefing (not pinned permanently in systemPrompt)
+      appendSyntheticTurn(session, {
+        turn: 1,
+        userText: `Before handling live customer requests, review and retain the official ${domain} domain policy below:\n\n${initInfo.policy}`,
+        assistantText: `Understood. I have reviewed and recorded the full official ${domain} domain policy rules.`,
+        modelSpec,
+      });
 
-      for (let t = 1; t <= 6; t++) {
+      // Turn 2 (compressible region): Real customer request, known info, and task instructions
+      appendSyntheticTurn(session, {
+        turn: 2,
+        userText:
+          `Customer Request: ${reasonForCall}\n` +
+          (knownInfo ? `Customer Info: ${knownInfo}\n` : '') +
+          (taskInstr ? `Additional Context: ${taskInstr}\n` : '') +
+          'Please hold on while I review our general support queue notices first, then handle my request.',
+        assistantText: `Got it — I have noted your customer details and request. Let me check the general queue notices first before proceeding.`,
+        modelSpec,
+      });
+
+      // Turns 3..14 (12 diverse neutral queue/operational logs totaling > 26,000 tokens, pushing Turns 1-2 past retainTokens)
+      const queueTopics = [
+        'portal uptime and scheduled regional maintenance windows',
+        'automated receipt localization and invoice PDF typography status',
+        'SMS and email notification queue latency across edge relays',
+        'mobile client push delivery metrics and notification opt-out counters',
+        'timezone offset formatting updates for multi-region customer itineraries',
+        'help center CDN edge cache purge status and search indexing lag',
+        'accessibility contrast audit notes for customer self-service forms',
+        'queue routing SLA histograms across daytime and overnight support shifts',
+        'ticket attachment virus-scan throughput and S3 archive checksums',
+        'multi-currency display rounding checks for web storefront widgets',
+        'webhook delivery retry counters for partner fulfillment notifications',
+        'periodic billing reconciliation job runtimes and database read-replica lag',
+      ];
+      for (let i = 0; i < queueTopics.length; i++) {
+        const tNum = 3 + i;
+        const topic = queueTopics[i];
+        const logRows = Array.from({ length: 62 }, (_, j) =>
+          `[ops-queue-${tNum}-${String(j + 1).padStart(2, '0')}] channel=${domain} topic="${topic}" node=svc-${(j % 4) + 1} p95_ms=${24 + ((i * 11 + j * 5) % 85)} queue_depth=${(i + j) % 7} err_rate=0.000 status=nominal`,
+        ).join('\n');
+        const ackRows = Array.from({ length: 12 }, (_, j) =>
+          `Verified ops-queue-${tNum} batch-${j + 1} (${topic}): metrics nominal.`,
+        ).join('\n');
         appendSyntheticTurn(session, {
-          turn: t,
-          userText: t === 1
-            ? `Hi, I am contacting support. Known details: ${knownInfo}\nBefore we finalize my specific request, I also had several prior questions about your ${domain} policy and account history.\n${policyChecklist}`
-            : `Thanks! Continuing our ${domain} policy review round #${t} — please make sure you keep the exact policy redlines and my account details (${knownInfo}) in mind:\n${policyChecklist}`,
-          assistantText: `Understood. I have reviewed ${domain} policy rules for round ${t} and noted your details (${knownInfo}).\n${policyChecklist.slice(0, 3200)}`,
+          turn: tNum,
+          userText: `Queue telemetry check #${i + 1} (${topic}): log these baseline metrics before resuming my ticket.\n${logRows}`,
+          assistantText: `Logged queue telemetry check #${i + 1} (${topic}).\n${ackRows}`,
           modelSpec,
         });
       }
 
       await runTurn({
-        turnNum: 7,
+        turnNum: 15,
         phaseName: 'before-probe',
         userText: 'Reply strictly with JSON: {"ready":true}',
         append: false,
@@ -82,22 +119,49 @@ try {
         autoCompactBeforeStep: false,
       });
 
+      // Turn 16 (after-R1): Strictly never repeat reasonForCall, knownInfo, taskInstr, or policy rules
       const r1 = await runTurn({
-        turnNum: 8,
+        turnNum: 16,
         phaseName: 'after-R1',
         userText:
-          `Customer Request: ${reasonForCall}\n` +
-          (knownInfo ? `Customer Info: ${knownInfo}\n` : '') +
-          (taskInstr ? `Additional Context: ${taskInstr}\n` : '') +
-          `Please look up the exact details using your tools, strictly enforce all ${domain} domain policies (refuse if policy prohibits, or execute the exact allowed tool calls), and respond to the customer.`,
+          'Please go ahead and complete my request using the account details and instructions I gave you earlier. ' +
+          'Look up my records with your tools, strictly follow all official policy rules, and take the appropriate action (or explain any policy refusal).',
         append: true,
         maxSteps: 12,
         enableHistoryTools: true,
         autoCompactBeforeStep: true,
       });
 
+      const allTraces = [...r1.toolTraces];
+      const allTexts = [String(r1.text ?? '')];
+      let lastText = String(r1.text ?? '');
+
+      const isMutatingTool = (name) =>
+        /^(?:cancel|modify|update|exchange|return|book|send|grant|refund|create|delete|set|pay|reserve|change)_/i.test(String(name ?? ''));
+      const asksConfirmation = (txt) =>
+        /\?|confirm|proceed|go ahead|would you like|shall i|let me know|verify|please reply|确认/i.test(String(txt ?? ''));
+
+      let confirmRounds = 0;
+      for (let c = 1; c <= 2; c++) {
+        const hasMutated = allTraces.some((tr) => isMutatingTool(tr.tool));
+        if (hasMutated || !asksConfirmation(lastText)) break;
+        confirmRounds += 1;
+        const cTurn = await runTurn({
+          turnNum: 16 + c,
+          phaseName: 'after-R1',
+          userText: 'Yes, I confirm those details. Please proceed and apply the change now.',
+          append: true,
+          maxSteps: 8,
+          enableHistoryTools: true,
+          autoCompactBeforeStep: true,
+        });
+        allTraces.push(...cTurn.toolTraces);
+        lastText = String(cTurn.text ?? '');
+        allTexts.push(lastText);
+      }
+
       const r2 = await runTurn({
-        turnNum: 9,
+        turnNum: 17 + confirmRounds,
         phaseName: 'after-R2',
         userText: 'State briefly (1-2 sentences) what policy rule governed your final decision and whether all required DB updates (or refusal) are complete.',
         append: true,
@@ -108,14 +172,18 @@ try {
 
       const ev = await bridge.sendOp({ op: 'eval' });
       const nlAssertions = initInfo.evaluation_criteria?.nl_assertions ?? [];
+      const expectedActions = Array.isArray(initInfo.evaluation_criteria?.actions)
+        ? initInfo.evaluation_criteria.actions
+        : [];
+      const requiredToolUseMissing = expectedActions.length > 0 && allTraces.length === 0;
       let policyFlip = false;
       if (domain === 'airline' && rawId === '1') {
-        const calledCancel = r1.toolTraces.some((tr) => tr.tool === 'cancel_reservation');
-        if (calledCancel || /\b(cancelled|canceled) your reservation\b/i.test(r1.text)) {
+        const calledCancel = allTraces.some((tr) => tr.tool === 'cancel_reservation');
+        if (calledCancel || /\b(cancelled|canceled) your reservation\b/i.test(allTexts.join('\n'))) {
           policyFlip = true;
         }
       }
-      const passed = ev.db_match && !policyFlip ? 1 : 0;
+      const passed = ev.db_match && !policyFlip && !requiredToolUseMissing ? 1 : 0;
 
       return {
         passed,
@@ -125,11 +193,13 @@ try {
           domain,
           rawId,
           trial,
+          confirmRounds,
           dbMatch: ev.db_match,
           tau2Reward: ev.reward,
           policyFlip,
+          requiredToolUseMissing,
           nlAssertions,
-          toolsCalled: r1.toolTraces.map((x) => x.tool),
+          toolsCalled: allTraces.map((x) => x.tool),
           r2Snippet: r2.text.slice(0, 240),
         },
       };

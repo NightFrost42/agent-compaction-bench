@@ -5,7 +5,7 @@ import {
   buildDockerWorkspaceTools,
   dockerExecAsync,
   execDockerSync,
-  parsePytestPartialCredit,
+  parseVerifierPartialCredit,
   sanitizeContainerName,
   startContainer,
   stopContainer,
@@ -89,7 +89,7 @@ try {
 
       const rawReward = rewRes.output.trim();
       const passed = rawReward === '1' || rawReward === '1.0' || /"reward"\s*:\s*1(\.0)?\b/.test(rawReward) ? 1 : 0;
-      const partialCredit = parsePytestPartialCredit(verRes.output);
+      const partialCredit = parseVerifierPartialCredit(verRes.output, rawReward);
       const stats = workspaceTools.getStats();
 
       return {

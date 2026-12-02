@@ -14,18 +14,25 @@ import { prepareDatasets } from '../scripts/prepare-datasets.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCHMARKS_ROOT = path.resolve(HERE, '..');
-const ALL_B01_B11 = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B09', 'B10', 'B11'];
+const ALL_B01_B10 = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B09', 'B10'];
+const ALL_B01_B14 = [...ALL_B01_B10, 'B11', 'B12', 'B13', 'B14'];
 
-test('Full suite B01-B11: manifest, profiles, workers, prepare --list, and deterministic sampling', async () => {
+test('Full suite B01-B14: manifest, profiles, workers, prepare --list, and deterministic sampling', async () => {
   const manifest = loadCuratedManifest();
 
-  const b01b11Cfg = resolveBenchmarkConfig({ model: 'gpt-4.1', profile: 'b01-b11' }, manifest);
-  assert.deepEqual(b01b11Cfg.benchmarks, ALL_B01_B11);
+  const b01b10Cfg = resolveBenchmarkConfig({ model: 'gpt-4.1', profile: 'b01-b10' }, manifest);
+  assert.deepEqual(b01b10Cfg.benchmarks, ALL_B01_B10);
+
+  const b01b14Cfg = resolveBenchmarkConfig({ model: 'gpt-4.1', profile: 'b01-b14' }, manifest);
+  assert.deepEqual(b01b14Cfg.benchmarks, ALL_B01_B14);
+
+  const rpCfg = resolveBenchmarkConfig({ model: 'gpt-4.1', profile: 'roleplay' }, manifest);
+  assert.deepEqual(rpCfg.benchmarks, ['B01', 'B11', 'B12']);
 
   const fullCfg = resolveBenchmarkConfig({ model: 'gpt-4.1', profile: 'full' }, manifest);
-  assert.deepEqual(fullCfg.benchmarks, ['P0', ...ALL_B01_B11]);
+  assert.deepEqual(fullCfg.benchmarks, ['P0', ...ALL_B01_B14]);
 
-  for (const bid of ALL_B01_B11) {
+  for (const bid of ALL_B01_B10) {
     const meta = manifest.benchmarks[bid];
     assert.ok(meta, `Missing manifest entry for ${bid}`);
     assert.ok(typeof meta.name === 'string' && meta.name.length > 0, `${bid} missing name`);
@@ -40,31 +47,31 @@ test('Full suite B01-B11: manifest, profiles, workers, prepare --list, and deter
     assert.equal(fs.existsSync(workerPath), true, `Worker missing: ${workerPath}`);
 
     const pool = [...meta.curatedTaskIds, `${bid}-extra-1`, `${bid}-extra-2`];
-    const curated = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'curated', manifest, profile: 'b01-b11' });
+    const curated = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'curated', manifest, profile: 'b01-b10' });
     assert.deepEqual(curated.taskIds, meta.curatedTaskIds);
 
-    const randA = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'random', seed: 2026, limit: 2, manifest, profile: 'b01-b11' });
-    const randB = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'random', seed: 2026, limit: 2, manifest, profile: 'b01-b11' });
+    const randA = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'random', seed: 2026, limit: 2, manifest, profile: 'b01-b10' });
+    const randB = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'random', seed: 2026, limit: 2, manifest, profile: 'b01-b10' });
     assert.equal(randA.taskIds.length, 2);
     assert.deepEqual(randA.taskIds, randB.taskIds);
 
-    const custom = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'custom', customTasks: [pool[0]], manifest, profile: 'b01-b11' });
+    const custom = selectTaskIds({ benchId: bid, poolIds: pool, mode: 'custom', customTasks: [pool[0]], manifest, profile: 'b01-b10' });
     assert.deepEqual(custom.taskIds, [pool[0]]);
   }
 
   assert.equal(fs.existsSync(path.join(BENCHMARKS_ROOT, 'workers', 'appworld_bridge.py')), true);
   assert.equal(fs.existsSync(path.join(BENCHMARKS_ROOT, 'workers', 'tau2_bridge.py')), true);
 
-  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-prep-b11-'));
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-prep-b10-'));
   try {
     const prepList = await prepareDatasets({
-      benchmarks: ALL_B01_B11.join(','),
+      benchmarks: ALL_B01_B10.join(','),
       listOnly: true,
       cacheDir: tmpCache,
     });
-    assert.equal(prepList.length, ALL_B01_B11.length);
+    assert.equal(prepList.length, ALL_B01_B10.length);
     for (const item of prepList) {
-      assert.ok(ALL_B01_B11.includes(item.benchId));
+      assert.ok(ALL_B01_B10.includes(item.benchId));
       assert.ok(typeof item.license === 'string' && item.license.length > 0);
       assert.ok(typeof item.source === 'string' && item.source.length > 0);
     }
@@ -75,10 +82,10 @@ test('Full suite B01-B11: manifest, profiles, workers, prepare --list, and deter
   }
 });
 
-test('Full suite B01-B11: live in-process custom generic-fn algorithm + sliding-window + uncompressed execution', async () => {
+test('Full suite B01-B10: live in-process custom generic-fn algorithm + sliding-window + uncompressed execution', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-live-suite-'));
-  const prevEnv = process.env.ACB_B11_MOCK_KEY;
-  process.env.ACB_B11_MOCK_KEY = 'sk-mock-full-suite-key';
+  const prevEnv = process.env.ACB_B10_MOCK_KEY;
+  process.env.ACB_B10_MOCK_KEY = 'sk-mock-full-suite-key';
 
   try {
     const myCompactorPath = path.join(outDir, 'my-compactor.mjs');
@@ -115,7 +122,7 @@ test('Full suite B01-B11: live in-process custom generic-fn algorithm + sliding-
       id: 'mock-suite-model',
       label: 'Mock Suite Model',
       baseUrl: 'https://mock.suite.local/v1',
-      apiKeyEnv: 'ACB_B11_MOCK_KEY',
+      apiKeyEnv: 'ACB_B10_MOCK_KEY',
       model: 'mock-suite-v1',
       contextWindow: 100000,
       maxTokens: 4096,
@@ -207,14 +214,14 @@ test('Full suite B01-B11: live in-process custom generic-fn algorithm + sliding-
     const billingLines = fs.readFileSync(path.join(outDir, 'billing-events.jsonl'), 'utf8').trim().split(/\r?\n/);
     assert.ok(billingLines.length >= 3);
   } finally {
-    if (prevEnv === undefined) delete process.env.ACB_B11_MOCK_KEY;
-    else process.env.ACB_B11_MOCK_KEY = prevEnv;
+    if (prevEnv === undefined) delete process.env.ACB_B10_MOCK_KEY;
+    else process.env.ACB_B10_MOCK_KEY = prevEnv;
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
 
-test('Full suite B01-B11: 4-arm N-way Arena report, Pareto Frontier, Head-to-Head vs dsh-basic, --no-dsh mode, and CLI read-only replay', () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-arena-b11-'));
+test('Full suite B01-B10: 4-arm N-way Arena report, Pareto Frontier, Head-to-Head vs dsh-basic, --no-dsh mode, and CLI read-only replay', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-arena-b10-'));
   const resultsDir = path.join(tmpRoot, 'results');
   const outWithDsh = path.join(tmpRoot, 'out-with-dsh');
   const outNoDsh = path.join(tmpRoot, 'out-no-dsh');
@@ -231,7 +238,7 @@ test('Full suite B01-B11: 4-arm N-way Arena report, Pareto Frontier, Head-to-Hea
       { id: 'my-algo', adapter: 'generic-fn', entry: './my-compactor.mjs' },
     ];
 
-    for (const bid of ALL_B01_B11) {
+    for (const bid of ALL_B01_B10) {
       const meta = manifest.benchmarks[bid];
       const isContinuous = meta.scoringMode === 'continuous';
       const hasPartial = Boolean(meta.supportsPartialCredit);
@@ -324,10 +331,10 @@ test('Full suite B01-B11: 4-arm N-way Arena report, Pareto Frontier, Head-to-Hea
 
     const armOrder = armSpecs.map((a) => a.id);
     const summaries = summarizeResultsDir({ resultsDir, manifest, armOrder });
-    assert.deepEqual(Object.keys(summaries), ALL_B01_B11);
+    assert.deepEqual(Object.keys(summaries), ALL_B01_B10);
 
     const runCfgBase = {
-      profile: 'b01-b11',
+      profile: 'b01-b10',
       reasoningEffort: 'high',
       concurrency: 2,
       sampling: { mode: 'curated' },
@@ -341,7 +348,7 @@ test('Full suite B01-B11: 4-arm N-way Arena report, Pareto Frontier, Head-to-Hea
       runConfig: { ...runCfgBase, noDsh: false },
     });
     const mdWithDsh = fs.readFileSync(withDsh.reportPath, 'utf8');
-    for (const bid of ALL_B01_B11) {
+    for (const bid of ALL_B01_B10) {
       assert.match(mdWithDsh, new RegExp(`\\| ${bid} \\|`));
     }
     assert.match(mdWithDsh, /### 3\. Arena Leaderboard & Pareto Analysis/);
@@ -352,7 +359,7 @@ test('Full suite B01-B11: 4-arm N-way Arena report, Pareto Frontier, Head-to-Hea
       const compNames = withDsh.vsDshBasic[mId].competitors.map((c) => c.armName);
       assert.deepEqual(compNames.sort(), ['my-algo', 'my-plugin']);
       for (const comp of withDsh.vsDshBasic[mId].competitors) {
-        assert.equal(comp.pairedBenchCount, 11);
+        assert.equal(comp.pairedBenchCount, 10);
         assert.ok(typeof comp.benchRecord.win === 'number');
         assert.ok(typeof comp.taskRecord.win === 'number');
         assert.ok(typeof comp.deltas.accuracyPp === 'number');

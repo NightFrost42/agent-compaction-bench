@@ -46,7 +46,7 @@ test('doctor: inspects Node, API keys without leaking values, DSH host, datasets
     assert.equal(repReady.datasets.core.B04.ready, true);
     assert.equal(repReady.datasets.core.B01.ready, true);
     assert.equal(repReady.datasets.core.B02.ready, false);
-    assert.ok(repReady.suggestions.some((s) => s.includes('prepare --benchmarks B02,B03,B11')));
+    assert.ok(repReady.suggestions.some((s) => s.includes('prepare --benchmarks B02,B03')));
 
     const text = formatDoctorReport(repReady);
     assert.doesNotMatch(text, /sk-super-secret-should-not-leak/);

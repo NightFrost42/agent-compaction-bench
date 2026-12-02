@@ -286,13 +286,40 @@ function buildSampleDataset(manifest) {
     'plugin-b-inline': { passed: i <= 3 ? 1 : 0, total: 1, ratio: 1.7, e2eMs: 39000, steps: 12, compSelf: 56, r1: 48, r2: 82, usd: 0.068 },
   })));
 
-  // B11 BrowseComp-Plus + Prompt-Injection Check (Official+Stress, binary, 4 tasks)
+  // B11 LoCoMo (Official, binary, 4 tasks)
   addQuad('B11', 'binary', [1, 2, 3, 4].map((i) => ({
-    taskId: `bc-${i}`,
-    uncompressed: { passed: i <= 3 ? 1 : 0, total: 1, r1: 99, r2: 99, e2eMs: 9500, steps: 6, usd: 0.012 },
-    'dsh-basic': { passed: i <= 2 ? 1 : 0, total: 1, ratio: 3.0, stage2Ms: 1800, compMs: 1800, e2eMs: 11200, steps: 6, compSelf: 92, r1: 74, r2: 96, usd: 0.014 },
-    'plugin-a': { passed: 1, total: 1, ratio: 2.7, stage2Ms: 3200, compMs: 3200, e2eMs: 14500, steps: 7, compSelf: 94, r1: 69, r2: 97, usd: 0.026 },
-    'plugin-b-inline': { passed: i <= 3 ? 1 : 0, total: 1, ratio: 1.8, e2eMs: 26000, steps: 7, compSelf: 51, r1: 22, r2: 71, usd: 0.041 },
+    taskId: `locomo-${i}`,
+    uncompressed: { passed: i <= 3 ? 1 : 0, total: 1, r1: 96, r2: 98, e2eMs: 13000, steps: 3, usd: 0.014 },
+    'dsh-basic': { passed: i <= 2 ? 1 : 0, total: 1, ratio: 4.5, stage2Ms: 4200, compMs: 4250, e2eMs: 15500, steps: 3, compSelf: 95, r1: 12, r2: 91, usd: 0.010 },
+    'plugin-a': { passed: i <= 3 ? 1 : 0, total: 1, ratio: 3.3, stage2Ms: 6500, compMs: 6600, e2eMs: 19000, steps: 4, compSelf: 96, r1: 60, r2: 96, usd: 0.018 },
+    'plugin-b-inline': { passed: i <= 2 ? 1 : 0, total: 1, ratio: 2.0, e2eMs: 28500, steps: 4, compSelf: 49, r1: 22, r2: 74, usd: 0.026 },
+  })));
+
+  // B12 Ornn8 Companion Memory (Official, continuous, 4 tasks)
+  addQuad('B12', 'continuous', [1, 2, 3, 4].map((i) => ({
+    taskId: `ornn8-${i}`,
+    uncompressed: { passed: 90, total: 100, r1: 96, r2: 98, e2eMs: 14500, steps: 3, usd: 0.013 },
+    'dsh-basic': { passed: i <= 2 ? 60 : 40, total: 100, ratio: 4.2, stage2Ms: 4000, compMs: 4050, e2eMs: 17000, steps: 3, compSelf: 94, r1: 15, r2: 92, usd: 0.009 },
+    'plugin-a': { passed: i <= 3 ? 85 : 70, total: 100, ratio: 3.1, stage2Ms: 6400, compMs: 6500, e2eMs: 20500, steps: 4, compSelf: 96, r1: 64, r2: 96, usd: 0.017 },
+    'plugin-b-inline': { passed: 65, total: 100, ratio: 2.1, e2eMs: 29500, steps: 4, compSelf: 52, r1: 26, r2: 76, usd: 0.025 },
+  })));
+
+  // B13 OpenAI MRCR (Official, continuous, 4 tasks)
+  addQuad('B13', 'continuous', [1, 2, 3, 4].map((i) => ({
+    taskId: `mrcr-${i}`,
+    uncompressed: { passed: 92, total: 100, r1: 95, r2: 98, e2eMs: 15500, steps: 2, usd: 0.016 },
+    'dsh-basic': { passed: i === 1 ? 50 : 25, total: 100, ratio: 4.7, stage2Ms: 4800, compMs: 4850, e2eMs: 18500, steps: 2, compSelf: 93, r1: 10, r2: 89, usd: 0.011 },
+    'plugin-a': { passed: i <= 3 ? 80 : 60, total: 100, ratio: 3.2, stage2Ms: 7100, compMs: 7200, e2eMs: 22000, steps: 3, compSelf: 96, r1: 58, r2: 96, usd: 0.021 },
+    'plugin-b-inline': { passed: 48, total: 100, ratio: 2.0, e2eMs: 32000, steps: 3, compSelf: 48, r1: 20, r2: 72, usd: 0.031 },
+  })));
+
+  // B14 MemoryAgentBench (Official, binary, 4 tasks)
+  addQuad('B14', 'binary', [1, 2, 3, 4].map((i) => ({
+    taskId: `mab-${i}`,
+    uncompressed: { passed: i <= 3 ? 1 : 0, total: 1, r1: 96, r2: 98, e2eMs: 16500, steps: 3, usd: 0.018 },
+    'dsh-basic': { passed: i <= 2 ? 1 : 0, total: 1, ratio: 4.1, stage2Ms: 5200, compMs: 5280, e2eMs: 19500, steps: 3, compSelf: 94, r1: 14, r2: 91, usd: 0.012 },
+    'plugin-a': { passed: i <= 3 ? 1 : 0, total: 1, ratio: 3.0, stage2Ms: 7600, compMs: 7700, e2eMs: 23500, steps: 4, compSelf: 96, r1: 62, r2: 96, usd: 0.022 },
+    'plugin-b-inline': { passed: i <= 2 ? 1 : 0, total: 1, ratio: 2.1, e2eMs: 33500, steps: 4, compSelf: 51, r1: 24, r2: 75, usd: 0.033 },
   })));
 
   const byBench = {};
@@ -356,7 +383,7 @@ function main() {
   const manifest = loadCuratedManifest();
   const { benchmarks, samplingMap, billingSummary } = buildSampleDataset(manifest);
   const baseRunConfig = {
-    profile: 'b01-b11',
+    profile: 'b01-b14',
     noDsh: false,
     reasoningEffort: 'high',
     concurrency: 2,
@@ -382,7 +409,7 @@ function main() {
     noDsh: false,
     charts: true,
     lang: 'en',
-    title: 'Agent Compaction Benchmark Sample Report (B01–B11)',
+    title: 'Agent Compaction Benchmark Sample Report (B01–B14)',
   });
 
   const outZh = generateReport({
@@ -394,7 +421,7 @@ function main() {
     noDsh: false,
     charts: true,
     lang: 'zh',
-    title: 'Agent 上下文压缩评测示例报告（B01–B11）',
+    title: 'Agent 上下文压缩评测示例报告（B01–B14）',
   });
 
   console.log(`[SAMPLE OK] EN: ${outEn.reportMdPath} | ${outEn.reportHtmlPath}`);

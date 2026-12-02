@@ -127,9 +127,9 @@ test('weights / --weights parses, rejects invalid specs & distributes category w
   const benchSpec = parseWeightsSpec('b01:2, B06:3', manifest);
   assert.deepEqual(benchSpec, { kind: 'benchmark', raw: { B01: 2, B06: 3 } });
 
-  const catSpec = parseWeightsSpec('coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5', manifest);
+  const catSpec = parseWeightsSpec('coding:30,memory:20,precision:15,instruction:15,fidelity:10,policy:10', manifest);
   assert.equal(catSpec.kind, 'category');
-  assert.equal(catSpec.raw.coding, 40);
+  assert.equal(catSpec.raw.coding, 30);
 
   // Validation errors
   assert.throws(() => parseWeightsSpec('B01:2,coding:40', manifest), /Cannot mix benchmark IDs and capability categories/i);
@@ -139,39 +139,40 @@ test('weights / --weights parses, rejects invalid specs & distributes category w
   assert.throws(() => parseWeightsSpec('coding:-5', manifest), /positive finite number > 0/i);
   assert.throws(() => parseWeightsSpec(true, manifest), /requires key:value/i);
 
-  // Category distribution by attemptedCount inside coding (B05=2, B06=6 -> 1:3 share of 40 = 10% and 30%)
+  // Category distribution by attemptedCount inside coding (B05=2, B06=6 -> 1:3 share of 30 = 7.5% and 22.5%)
   const resolvedCat = resolveBenchmarkWeights(catSpec, [
     { benchId: 'B01', attemptedCount: 10 },
     { benchId: 'B02', attemptedCount: 10 },
-    { benchId: 'B03', attemptedCount: 4 },
+    { benchId: 'B03', attemptedCount: 6 },
     { benchId: 'B04', attemptedCount: 6 },
     { benchId: 'B05', attemptedCount: 2 },
     { benchId: 'B06', attemptedCount: 6 },
     { benchId: 'B10', attemptedCount: 5 },
-    { benchId: 'B11', attemptedCount: 5 },
+    { benchId: 'B13', attemptedCount: 4 },
+    { benchId: 'B14', attemptedCount: 4 },
   ], manifest);
   assert.equal(resolvedCat.mode, 'custom');
   const sumW = Object.values(resolvedCat.weightsByBench).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(sumW - 1.0) < 1e-9);
   assert.ok(Math.abs(resolvedCat.weightsByBench.B01 - 0.2) < 1e-6);
-  assert.ok(Math.abs(resolvedCat.weightsByBench.B03 - 0.04) < 1e-6);
-  assert.ok(Math.abs(resolvedCat.weightsByBench.B04 - 0.06) < 1e-6);
-  assert.ok(Math.abs(resolvedCat.weightsByBench.B05 - 0.1) < 1e-6);
-  assert.ok(Math.abs(resolvedCat.weightsByBench.B06 - 0.3) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B13 - 0.075) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B14 - 0.075) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B03 - 0.05) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B04 - 0.05) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B05 - 0.075) < 1e-6);
+  assert.ok(Math.abs(resolvedCat.weightsByBench.B06 - 0.225) < 1e-6);
   assert.ok(Math.abs(resolvedCat.weightsByBench.B10 - 0.1) < 1e-6);
-  assert.ok(Math.abs(resolvedCat.weightsByBench.B11 - 0.05) < 1e-6);
 
   // Official-Only excludes B04 -> fidelity assigns 100% of its weight to B03 cleanly
   const resolvedOff = resolveBenchmarkWeights(catSpec, [
     { benchId: 'B01', attemptedCount: 10 },
     { benchId: 'B02', attemptedCount: 10 },
-    { benchId: 'B03', attemptedCount: 4 },
+    { benchId: 'B03', attemptedCount: 6 },
     { benchId: 'B05', attemptedCount: 2 },
     { benchId: 'B06', attemptedCount: 6 },
     { benchId: 'B10', attemptedCount: 5 },
-    { benchId: 'B11', attemptedCount: 5 },
   ], manifest);
-  assert.ok(Math.abs(resolvedOff.weightsByBench.B03 - 0.1) < 1e-6);
+  assert.ok(Math.abs(resolvedOff.weightsByBench.B03 - 10 / 85) < 1e-6);
 
   // Default task-count mode
   const resolvedDefault = resolveBenchmarkWeights(null, [

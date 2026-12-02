@@ -16,6 +16,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUILTIN_EXAMPLES = {
   'sliding-window': path.join(HERE, 'examples', 'sliding-window.mjs'),
   'builtin:sliding-window': path.join(HERE, 'examples', 'sliding-window.mjs'),
+  'naive-summary': path.join(HERE, 'examples', 'naive-summary.mjs'),
+  'builtin:naive-summary': path.join(HERE, 'examples', 'naive-summary.mjs'),
 };
 
 function resolveGenericEntry(entry) {
@@ -110,6 +112,34 @@ export class GenericFnAdapter extends CompactionAdapter {
       return { compacted: false, result: null };
     }
 
+    const callModel = ctx.llmCtxObj
+      ? async ({
+          messages: reqMsgs,
+          maxTokens: reqMaxTokens = 1024,
+          temperature = 0,
+          reasoningEffort = undefined,
+          signal: reqSignal = signal,
+        } = {}) => {
+          const info = await ctx.llmCtxObj.resolveModelInfo();
+          let text = '';
+          let usage = null;
+          for await (const ev of ctx.llmCtxObj.stream({
+            provider: 'bench',
+            model: ctx.modelSpec?.model,
+            messages: reqMsgs,
+            maxTokens: reqMaxTokens ?? info?.defaultMaxTokens ?? 1024,
+            temperature,
+            ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+            purpose: 'compaction',
+            signal: reqSignal,
+          })) {
+            if (ev.type === 'text-delta' && ev.text) text += ev.text;
+            else if (ev.type === 'usage' && ev.usage) usage = ev.usage;
+          }
+          return { text, usage };
+        }
+      : null;
+
     const beforeMsgs = ctx.surfaceMessages();
     const out = await this.compactFn({
       messages: beforeMsgs,
@@ -119,6 +149,8 @@ export class GenericFnAdapter extends CompactionAdapter {
       trigger,
       signal,
       estimateTokens: estimateFullMessageTokens,
+      callModel,
+      modelSpec: ctx.modelSpec ?? null,
       config: cfg,
     });
 

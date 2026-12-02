@@ -82,6 +82,24 @@ export function loadBenchDataset(runConfig, benchId, candidateRelPaths) {
   );
 }
 
+function parseJudgeJson(txt) {
+  const candidates = String(txt ?? '').match(/\{[\s\S]*?\}/g) ?? [];
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    try {
+      const obj = JSON.parse(candidates[i]);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
+    } catch {}
+  }
+  try {
+    const m = String(txt ?? '').match(/\{[\s\S]*\}/);
+    if (m) {
+      const obj = JSON.parse(m[0]);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Execute an OpenAI-compatible LLM judge call routed through `runConfig.judge`, recording usage & cost in billing.
  */
@@ -107,7 +125,8 @@ export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt,
   const piWrap = resolvedHost.isStandalone
     ? createStandaloneOpenAiAdapter(baseURL, judgeSpec, { apiKey })
     : createOpenAiPiAdapter(resolvedHost, baseURL, judgeSpec, { apiKey, redact }, () => {});
-  try {
+  const effectiveMaxTokens = Math.max(maxTokens, Number(judgeSpec.maxTokens ?? 4096));
+  const invokeJudge = async (userPrompt, tokenCap, suffix = '') => {
     const res = await callModelWithRetry(
       resolvedHost,
       piWrap.adapter,
@@ -117,21 +136,27 @@ export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt,
         ...(judgeSpec.reasoningEffort && judgeSpec.reasoningEffort !== 'none'
           ? { reasoningEffort: judgeSpec.reasoningEffort }
           : {}),
-        sessionId: `judge-${benchId}-${taskId}-${armName}`,
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-        maxTokens,
+        sessionId: `judge-${benchId}-${taskId}-${armName}${suffix}`,
+        messages: [{ role: 'user', content: [{ type: 'text', text: userPrompt }] }],
+        maxTokens: tokenCap,
         purpose: 'judge',
       },
       { modelSpec: judgeSpec, stripReasoningModels: wire.stripReasoningModels },
     );
     const txt = res.asm.blocks().filter((b) => b.type === 'text').map((b) => b.text).join('');
-    let parsed = null;
-    try {
-      const m = txt.match(/\{[\s\S]*\}/);
-      if (m) parsed = JSON.parse(m[0]);
-    } catch {}
+    return { text: txt, parsed: parseJudgeJson(txt) };
+  };
+  try {
+    let out = await invokeJudge(prompt, effectiveMaxTokens);
+    if (out.parsed === null) {
+      out = await invokeJudge(
+        `${prompt}\n\nIMPORTANT: Keep internal reasoning very brief and output ONLY the final valid single-line JSON object immediately.`,
+        Math.max(effectiveMaxTokens * 2, 8192),
+        '-retry',
+      );
+    }
     await wire.flushWire();
-    return { text: txt, parsed };
+    return out;
   } finally {
     piWrap.dispose();
     wire.close();

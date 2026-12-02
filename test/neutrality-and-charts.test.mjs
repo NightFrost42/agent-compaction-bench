@@ -79,10 +79,10 @@ function makeRecord({
   };
 }
 
-test('Item 6: workers contain zero hardcoded history_search/read/list hints and B11 retains cached web tools', () => {
+test('Item 6: workers contain zero hardcoded history_search/read/list hints', () => {
   const workersDir = path.join(BENCHMARKS_ROOT, 'workers');
   const files = fs.readdirSync(workersDir).filter((f) => f.endsWith('.mjs'));
-  assert.ok(files.length >= 12);
+  assert.ok(files.length >= 11);
   for (const file of files) {
     const content = fs.readFileSync(path.join(workersDir, file), 'utf8');
     assert.doesNotMatch(
@@ -91,9 +91,6 @@ test('Item 6: workers contain zero hardcoded history_search/read/list hints and 
       `Worker ${file} must not hardcode plugin-specific tool names`,
     );
   }
-  const b11 = fs.readFileSync(path.join(workersDir, 'b11.mjs'), 'utf8');
-  assert.match(b11, /search_cached_web/);
-  assert.match(b11, /fetch_cached_webpage/);
 });
 
 test('Item 6: runIsolatedArm dynamically tracks pluginToolsCalled and summarizeBenchmarkRecords supports legacy historyToolsCalled', async () => {
@@ -222,7 +219,6 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
   assert.equal(manifest.benchmarks.P0.origin, 'synthetic');
   assert.equal(manifest.benchmarks.B04.origin, 'synthetic');
   assert.equal(manifest.benchmarks.B02.origin, 'official-adapted');
-  assert.equal(manifest.benchmarks.B11.origin, 'official-adapted');
   assert.equal(manifest.benchmarks.B01.origin, 'official');
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-viz-'));
@@ -235,7 +231,6 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
       ['B04', 'b04-1', 95, 60, 40, 85], // synthetic B04 flips who wins in All vs Official-Only!
       ['B06', 'b06-1', 80, 60, 75, 65],
       ['B10', 'b10-1', 70, 55, 68, 60],
-      ['B11', 'b11-1', 85, 70, 82, 74],
     ];
     const benchmarks = {};
     for (const [bid, tid, accBase, accBasic, accPlug, accInline] of specs) {
@@ -268,10 +263,10 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
           endToEndWallMs: 30000, // +100% E2E overhead vs uncompressed (15000) -> penalized on Axis 5
           r1: 79,
           r2: 84,
-          // Inject malicious characters in error message on one B11 record to test XML & HTML escaping
-          status: bid === 'B11' ? 'failed' : 'completed',
-          errorCode: bid === 'B11' ? 'XSS_<Test>' : null,
-          errorMessage: bid === 'B11' ? '</script><img src=x onerror=alert(1)> & check' : null,
+          // Inject malicious characters in error message on one B10 record to test XML & HTML escaping
+          status: bid === 'B10' ? 'failed' : 'completed',
+          errorCode: bid === 'B10' ? 'XSS_<Test>' : null,
+          errorMessage: bid === 'B10' ? '</script><img src=x onerror=alert(1)> & check' : null,
         }),
         // Add an explicit NO_TRIGGER_DRIFT sample on B09
         ...(bid === 'B10' ? [] : []),
@@ -301,7 +296,7 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     assert.match(md, /\| B01 \| Official \|/);
     assert.match(md, /\| B02 \| Official\+Stress \|/);
     assert.match(md, /\| B04 \| Synthetic \|/);
-    assert.match(md, /\| B11 \| Official\+Stress \|/);
+    assert.match(md, /\| B10 \| Official \|/);
     assert.match(md, /Benchmark Origin & Stress Disclosures/);
     assert.match(md, /Official-Only Leaderboard \(excluding synthetic `P0` \/ `B04`\)/);
     assert.match(md, /Official-Only Head-to-Head vs `dsh-basic`/);
@@ -327,9 +322,10 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     assert.match(capSvg, /x1="380" y1="224"/);
     assert.match(capSvg, /<tspan /);
     assert.match(capSvg, /fill="#FFFFFF"/);
-    assert.match(capSvg, /Memory \(B01\)/);
-    assert.match(capSvg, /Web &amp; Safety/);
-    assert.match(capSvg, /\(B11\)/);
+    assert.match(capSvg, /Memory/);
+    assert.match(capSvg, /\(B01\/B11\/B12\)/);
+    assert.match(capSvg, /Policy &amp; APIs/);
+    assert.match(capSvg, /\(B09–B10\)/);
     assert.match(engSvg, /Quality/);
     assert.match(engSvg, /Retention/);
     assert.match(engSvg, /KV Cache/);
@@ -366,7 +362,8 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     const engSvgZh = fs.readFileSync(path.join(zhDir, `charts/engineering-radar-${slug}.svg`), 'utf8');
     const mdZh = fs.readFileSync(outZh.reportMdPath, 'utf8');
     const htmlZh = fs.readFileSync(outZh.reportHtmlPath, 'utf8');
-    assert.match(capSvgZh, /长程记忆 \(B01\)/);
+    assert.match(capSvgZh, /长程与陪伴/);
+    assert.match(capSvgZh, /\(B01\/B11\/B12\)/);
     assert.match(engSvgZh, /质量保持/);
     assert.match(engSvgZh, /速度与步数效率/);
     assert.match(mdZh, /任务池化保持 %/);
@@ -460,7 +457,7 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
       modelDisplay: 'Mock',
       leaderboard: summaryJson.leaderboard['mock-model'],
       vsDshBasic: summaryJson.vsDshBasic['mock-model'],
-      anomalies: [{ benchId: 'B11', taskId: 'b11-1', arm: 'proxy-inline', status: 'failed', code: 'E' }],
+      anomalies: [{ benchId: 'B10', taskId: 'b10-1', arm: 'proxy-inline', status: 'failed', code: 'E' }],
       noDsh: false,
     });
     assert.equal(lines.length, 3);

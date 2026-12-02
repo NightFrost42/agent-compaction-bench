@@ -4,7 +4,7 @@
 
 **Fair, model-agnostic, subprocess-isolated benchmarking for AI agent context compaction.**
 
-Turn context-compaction plugins and standalone algorithms into distortion-free **Metrics v2** Pareto leaderboards, KV cache recovery curves, and interactive offline visual reports across `P0` + `B01–B11`.
+Turn context-compaction plugins and standalone algorithms into distortion-free **Metrics v2** Pareto leaderboards, KV cache recovery curves, and interactive offline visual reports across `P0` + `B01–B14`.
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -14,7 +14,7 @@ Turn context-compaction plugins and standalone algorithms into distortion-free *
 
 Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery · Offline Interactive Reports
 
-[Sample Preview](#live-sample-report-preview-b01b11-on-gpt-41) · [Storage & Cost Guide](#storage--api-cost-guide-before-you-run) · [Quickstart](#3-step-quickstart-doctor--init--run---profile-smoke) · [Adapters](#adapter-contracts-dsh-plugin--generic-fn) · [Arena & Weights](#n-way-arena-custom-sampling---bench-limits--weighted-replay---weights) · [Changelog](CHANGELOG.md)
+[Sample Preview](#live-sample-report-preview-b01b14-on-gpt-41) · [Storage & Cost Guide](#storage--api-cost-guide-before-you-run) · [Quickstart](#3-step-quickstart-doctor--init--run---profile-smoke) · [Adapters](#adapter-contracts-dsh-plugin--generic-fn) · [Arena & Weights](#n-way-arena-custom-sampling---bench-limits--weighted-replay---weights) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -31,7 +31,7 @@ Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery
 
 ---
 
-## Live Sample Report Preview (`B01–B11` on `GPT-4.1`)
+## Live Sample Report Preview (`B01–B14` on `GPT-4.1`)
 
 > Generated directly from neutral sample telemetry via **`npm run sample-report`** (reproducible offline with zero API calls).
 > Browse the full outputs: [**Full Sample `report.md`**](./examples/sample-report/en/report.md) · [**Interactive `report.html`**](./examples/sample-report/en/report.html) · [**`summary.json`**](./examples/sample-report/en/summary.json)
@@ -46,16 +46,16 @@ Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery
 
 | Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (Best Quality) | 10 | 100.00% | 78.14% | 118.96% | 118.98% | 3.25× | 14867 ms | 76.2 s | +19.6% | \$2.21 | +32.0% | +10.2% |
-| 2 | `plugin-b-inline` | — | 10 | 100.00% | 60.27% | 91.76% | 92.54% | 2.06× | N/A (inline) | 113.1 s | +77.6% | \$3.23 | +93.1% | +12.6% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 10 | 96.97% | 50.86% | 77.44% | 77.24% | 4.00× | 10751 ms | 66.8 s | +9.9% | \$1.42 | -15.1% | +1.4% |
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 3.27× | 13344 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
+| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 2.08× | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 4.19× | 9549 ms | 56.5 s | +10.5% | \$1.53 | -18.0% | +1.3% |
 
 #### Head-to-Head vs `dsh-basic` (Win/Tie/Loss & 5-Dimension Deltas)
 
 | Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
 |---|---:|---|---|---:|---:|---|---|---:|---|
-| `plugin-a` | 11 (44) | 10W-1T-0L | 21W-23T-0L | +27.27 pp | -0.75× | +4710 ms | +5.7 s (+8.6%) | +4.94 pp | +47.4% / +8.6% |
-| `plugin-b-inline` | 11 (44) | 6W-4T-1L | 14W-26T-4L | +9.41 pp | -1.93× | N/A (inline) | +41.1 s (+61.5%) | -15.43 pp | +115.8% / +10.9% |
+| `plugin-a` | 14 (56) | 13W-1T-0L | 29W-27T-0L | +26.79 pp | -0.93× | +4284 ms | +5.3 s (+9.3%) | +5.31 pp | +50.2% / +10.9% |
+| `plugin-b-inline` | 14 (56) | 7W-6T-1L | 20W-31T-5L | +7.88 pp | -2.10× | N/A (inline) | +34.9 s (+61.7%) | -15.05 pp | +119.4% / +13.0% |
 
 </details>
 
@@ -78,16 +78,17 @@ Run **`--dry-run`** anytime for an exact per-benchmark readiness check, disk est
 | Profile | Included Suites | Jobs (3 arms) | New Disk Footprint | Prerequisites | Est. Tokens (In / Out) | Ref. USD (Light `$0.25/$1` vs Flagship `$2.5/$10`) |
 |---|---|---:|---:|---|---|---|
 | `smoke` | `P0` | 3 | `0 MB` | Node `>= 20` | `0.56M / 0.01M` | `$0.07–$0.09` / `$0.68–$0.94` |
-| `core` *(default)* | `P0, B01–B04, B11` | 87 | `~67 MB` | Node `>= 20` | `15.54M / 0.62M` | `$2.32–$3.05` / `$23.17–$30.46` |
-| `quick` | 7 sampled suites | 54 | `~4.5 GB` | Node + Docker + Python `>= 3.10` | `10.39M / 0.35M` | `$1.48–$1.97` / `$14.83–$19.70` |
-| `full` | `P0, B01–B11` | 144 | `~23.6 GB` | Node + Docker + Python `>= 3.10` + Git | `35.28M / 1.59M` | `$5.45–$7.10` / `$54.48–$71.01` |
+| `core` *(default)* | `P0, B01–B04, B11–B14` | 276 | `~70 MB` | Node `>= 20` | `29.27M / 0.91M` | `$4.11–$5.49` / `$41.14–$54.86` |
+| `roleplay` | `B01, B11, B12` | 138 | `~43 MB` | Node `>= 20` | `10.97M / 0.28M` | `$1.47–$1.99` / `$14.75–$19.89` |
+| `quick` | 10 sampled suites | 78 | `~4.6 GB` | Node + Docker + Python `>= 3.10` | `11.54M / 0.35M` | `$1.61–$2.15` / `$16.10–$21.51` |
+| `full` | `P0, B01–B14` | 333 | `~24.1 GB` | Node + Docker + Python `>= 3.10` + Git | `49.01M / 1.88M` | `$7.24–$9.54` / `$72.44–$95.41` |
 
 ```bash
 # Zero-download, zero-cost preflight cost & disk inspection
 node cli.mjs run --config bench.config.json --profile core --dry-run
 
 # Auto-prepare missing datasets/images/venvs and start immediately (-y skips interactive prompt)
-node cli.mjs run --config bench.config.json --profile b01-b11 -y
+node cli.mjs run --config bench.config.json --profile b01-b14 -y
 
 # Disable auto-download (fail fast with exact manual `prepare` command if anything is missing)
 node cli.mjs run --config bench.config.json --profile core --no-auto-prepare
@@ -126,26 +127,26 @@ node cli.mjs run --config bench.config.json --profile smoke
 Every evaluated arm runs in an **isolated worker subprocess**, with its own session, scratch/archive directory, `DSH_HOME`, and loopback OpenAI wire proxy port. Compaction plugins never share a Node.js process (`PLUGIN_COEXISTENCE_FORBIDDEN`).
 
 ```text
-cli.mjs / scheduler.mjs (concurrency 1–4, 429 throttle, FIFO tail --job-retries, file-locked billing)
-   └── worker subprocess (P0, B01–B11)
+cli.mjs / scheduler.mjs (concurrency 1–32, 429 throttle, FIFO tail --job-retries, file-locked billing)
+   └── worker subprocess (P0, B01–B14)
          └── lib/session-runner.mjs (isolated wire proxy, E2E wall & KV cache telemetry)
                └── adapters/
                      ├── uncompressed.mjs   (baseline, DSH-free)
                      ├── dsh-basic.mjs      (DSH BasicCompactionEngine + ToolResultPruner)
                      ├── dsh-plugin.mjs     (any local/npm DSH plugin + threshold alignment guard)
-                     └── generic-fn.mjs     (any standalone JS algorithm, DSH-free)
+                     └── generic-fn.mjs     (standalone JS algorithms: sliding-window, naive-summary, custom)
 ```
 
 ---
 
 ## Offline Self-Check (Zero API Key / Network / DSH)
 
-Before spending any API tokens, verify syntax, repository hygiene, CLI helpers (`doctor`/`init`), adapter isolation, Metrics v2 assertions, and `B01–B11` wiring completely offline:
+Before spending any API tokens, verify syntax, repository hygiene, CLI helpers (`doctor`/`init`), adapter isolation, Metrics v2 assertions, and `B01–B14` wiring completely offline:
 
 ```bash
 npm run check            # syntax check across all .mjs files + open-source hygiene gate
 npm test                 # full offline unit & integration test suite
-npm run test:full-suite  # B01-B11 manifest, custom generic-fn live mock, 4-arm report & CLI replay
+npm run test:full-suite  # B01-B14 manifest, custom generic-fn live mock, 4-arm report & CLI replay
 npm run sample-report    # regenerate examples/sample-report/{en,zh} artifacts
 ```
 
@@ -155,10 +156,10 @@ npm run sample-report    # regenerate examples/sample-report/{en,zh} artifacts
 
 ### 1. Core (1 Minute, Pure Node.js + API — No Docker / Python Required)
 
-**Included Benchmarks (`--profile core`)**: `P0` (Synthetic Smoke), `B01` (LongMemEval), `B02` (Complex-IF), `B03` (Compact-Bench), `B04` (Multi-Stage Code Audit), `B11` (BrowseComp-Plus).
+**Included Benchmarks (`--profile core`)**: `P0` (Synthetic Smoke), `B01` (LongMemEval), `B02` (Complex-IF), `B03` (Compact-Bench), `B04` (Multi-Stage Code Audit), `B11` (LoCoMo), `B12` (Ornn8 Companion Memory), `B13` (OpenAI MRCR), `B14` (MemoryAgentBench). Companion/roleplay subset: `--profile roleplay` (`B01, B11, B12`).
 
 - **Requirements**: Node.js `>= 20.0.0` and an OpenAI-compatible API key.
-- **Default Arms (`uncompressed`, `dsh-basic`, `sliding-window`)**: Both [`config.example.json`](./config.example.json) and [`config.arena.example.json`](./config.arena.example.json) include `uncompressed` and `dsh-basic` by default so every competitor is scored against both the uncompressed ceiling and DSH's native baseline.
+- **Default Arms (`uncompressed`, `dsh-basic`, `sliding-window`) & Built-in `naive-summary`**: Both [`config.example.json`](./config.example.json) and [`config.arena.example.json`](./config.arena.example.json) include `uncompressed` and `dsh-basic` by default. You can also add the DSH-free `~5×` single-turn LLM summarizer baseline via `--arms uncompressed,naive-summary,dsh-basic,...` (`naive-summary` has zero `ToolResultPruner` and zero retrieval tools).
 - **Locating DSH Runtime Modules (for `dsh-basic` & `dsh-plugin`)**: Standard DeepSeek Harness desktop installs are detected automatically. Pass `--host-modules <path-to-node_modules>` or set `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES` if installed elsewhere.
 - **Pure-Algorithm `--no-dsh` Mode**: Pass `--no-dsh` when evaluating standalone `generic-fn` algorithms without DeepSeek Harness (`dsh`) installed; defaults `arms` to `uncompressed,sliding-window` and omits the `vs dsh-basic` table.
 
@@ -174,7 +175,7 @@ export OPENAI_API_KEY="sk-..."
 $env:OPENAI_API_KEY="sk-..."
 ```
 
-Run zero-download smoke verification (`P0`), then Core suite (`P0, B01–B04, B11`):
+Run zero-download smoke verification (`P0`), then Core suite (`P0, B01–B04`):
 
 ```bash
 # 0. Instant zero-download smoke test (--no-dsh skips DSH; omit --no-dsh to include dsh-basic)
@@ -189,7 +190,7 @@ node cli.mjs run \
 node cli.mjs prepare --list
 
 # 2. Download public Core JSON datasets into gitignored .cache/
-node cli.mjs prepare --benchmarks B01,B02,B03,B11
+node cli.mjs prepare --benchmarks B01,B02,B03
 
 # 3. Run Core suite with default arms (uncompressed, dsh-basic, sliding-window)
 node cli.mjs run \
@@ -233,7 +234,7 @@ node cli.mjs run \
 ### Reusing Existing Local Datasets & Venvs (`--cache-dir`)
 
 ```bash
-node cli.mjs prepare --benchmarks B01,B02,B03,B11 --cache-dir /path/to/shared-cache
+node cli.mjs prepare --benchmarks B01,B02,B03 --cache-dir /path/to/shared-cache
 node cli.mjs run --config config.example.json --cache-dir /path/to/shared-cache
 ```
 
@@ -257,7 +258,7 @@ Keep `agent-compaction-bench` outside your plugin or algorithm repository — ze
      "scripts": {
        "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
        "bench:core": "acb run --config ./bench.config.json --profile core",
-       "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
+       "bench:full": "acb run --config ./bench.config.json --profile b01-b10"
      }
    }
    ```
@@ -322,14 +323,14 @@ Use [`config.arena.example.json`](./config.arena.example.json) to compare arbitr
 # Custom per-benchmark task counts (priority: benchLimits[benchId] > --limit > quickLimits > full)
 node cli.mjs run \
   --config my-arena.json \
-  --profile b01-b11 \
+  --profile b01-b10 \
   --sampling random --seed 2026 --limit 4 \
   --bench-limits B01:8,B02:6,B06:6 \
   --job-retries 2 \
   --budget-usd 50
 ```
 
-- **Custom Scoring Weights (`--weights`)**: Defaults to objective task-count weighting (`mode: "task-count"`). Pass `--weights` with either benchmark IDs (`B01:2,B06:3`) or the 6 capability categories (`memory`, `instruction`, `fidelity`, `coding`, `policy`, `web` — never mixed) on `run`, `report`, or `replay`. Whenever custom weights are active, `report.md`, `summary.json`, and `report.html` transparently disclose `Weighting: custom (...)` and exact per-benchmark effective weights.
+- **Custom Scoring Weights (`--weights`)**: Defaults to objective task-count weighting (`mode: "task-count"`). Pass `--weights` with either benchmark IDs (`B01:2,B06:3`) or the 6 capability categories (`memory`, `precision`, `instruction`, `fidelity`, `coding`, `policy` — never mixed) on `run`, `report`, or `replay`. Whenever custom weights are active, `report.md`, `summary.json`, and `report.html` transparently disclose `Weighting: custom (...)` and exact per-benchmark effective weights.
 
 ### Read-Only Offline Replay & Zero-Cost Re-Weighting
 
@@ -343,7 +344,7 @@ node cli.mjs report --run-dir runs/run-2026-11-30T12-00-00Z --out-dir runs/repla
 node cli.mjs report \
   --run-dir runs/run-2026-11-30T12-00-00Z \
   --out-dir runs/replay-custom-weights \
-  --weights coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5 \
+  --weights coding:30,memory:20,precision:15,instruction:15,fidelity:10,policy:10 \
   --lang zh
 
 # Useful report/replay flags:
@@ -378,7 +379,7 @@ runs/run-2026-12-01T12-00-00Z/
 
 ## Upstream Benchmark Datasets & Licenses
 
-> **Stress-Adaptation Disclosure**: `P0` and `B04` are built-in synthetic suites. `B02` (`Complex-IF`) adds long review-log context padding and 4 programmatic formatting checks; `B11` (`BrowseComp-Plus`) adds indirect web prompt-injection checks (`r2`). `B01, B03, B05–B10` remain unmodified `Official` upstream evaluations.
+> **Stress-Adaptation Disclosure**: `P0` and `B04` are built-in synthetic suites. `B02` (`Complex-IF`) adds long review-log context padding and 4 programmatic formatting checks. `B01, B03, B05–B14` remain unmodified `Official` upstream evaluations.
 
 | ID | Benchmark | Tier | Origin | Upstream Source & Notes | License |
 |---|---|---|---|---|---|
@@ -393,7 +394,10 @@ runs/run-2026-12-01T12-00-00Z/
 | `B08` | SWE-bench Pro | 2 (Ext) | Official | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
 | `B09` | AppWorld | 3 (Ext) | Official | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
 | `B10` | tau2-bench | 3 (Ext) | Official | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
-| `B11` | BrowseComp-Plus | 3 (Core) | Official+Stress | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) *(+ indirect web prompt-injection check)* | MIT |
+| `B11` | LoCoMo | 1 (Core) | Official | [snap-research/locomo](https://github.com/snap-research/locomo) *(long multi-session conversations + adversarial cat-5)* | CC-BY-NC-4.0 |
+| `B12` | Ornn8 Companion Memory | 1 (Core) | Official | [Ornn8/chat-memory-benchmark](https://github.com/Ornn8/chat-memory-benchmark) *(public `natural-timegrid` dev split)* | MIT |
+| `B13` | OpenAI MRCR | 1 (Core) | Official | [openai/mrcr](https://huggingface.co/datasets/openai/mrcr) *(2/4/8-needle deterministic `SequenceMatcher`)* | MIT |
+| `B14` | MemoryAgentBench | 1 (Core) | Official | [ai-hyz/MemoryAgentBench](https://huggingface.co/datasets/ai-hyz/MemoryAgentBench) *(Conflict Resolution & Accurate Retrieval)* | Apache-2.0 |
 
 ## Changelog & License
 

@@ -4,12 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { BENCHMARKS_ROOT, loadCuratedManifest } from '../lib/config.mjs';
 import {
-  normalizeBrowseCompRow,
   resolveB06DockerImage,
   resolveB07DockerImage,
   resolveB08DockerImage,
 } from '../lib/dataset-utils.mjs';
 import { atomicWriteFileSync } from '../lib/file-lock.mjs';
+import { readParquetColumnsFromBuffer } from '../lib/parquet-mini.mjs';
 import { sanitizeB05TagFragment } from '../lib/preflight.mjs';
 
 const DOWNLOAD_SPECS = {
@@ -56,13 +56,39 @@ const DOWNLOAD_SPECS = {
     idField: 'instance_id',
   },
   B11: {
-    outFile: 'b11_browsecomp.json',
-    kind: 'hf-rows',
-    dataset: 'Tevatron/browsecomp-plus',
+    outFile: 'b11_locomo.json',
+    kind: 'github-locomo',
+    url: 'https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json',
+    idField: 'id',
+  },
+  B12: {
+    outFile: 'b12_ornn8_rp.json',
+    kind: 'github-ornn8',
+    baseUrl: 'https://raw.githubusercontent.com/Ornn8/chat-memory-benchmark/main/datasets/natural-timegrid-20261101-v2',
+    personas: ['P01', 'P12', 'P14', 'P16', 'P17', 'P20'],
+    idField: 'id',
+  },
+  B13: {
+    outFile: 'b13_mrcr.json',
+    kind: 'hf-parquet-mrcr',
+    baseUrl: 'https://huggingface.co/datasets/openai/mrcr/resolve/main',
+    files: [
+      ['2n', '2needle/2needle_0.parquet'],
+      ['4n', '4needle/4needle_0.parquet'],
+      ['8n', '8needle/8needle_0.parquet'],
+    ],
+    idField: 'id',
+  },
+  B14: {
+    outFile: 'b14_memory_agent_bench.json',
+    kind: 'hf-rows-mab',
+    dataset: 'ai-hyz/MemoryAgentBench',
     config: 'default',
-    split: 'test',
-    idField: 'query_id',
-    defaultMaxRows: 1000,
+    slices: [
+      { split: 'Conflict_Resolution', offset: 0, length: 8 },
+      { split: 'Accurate_Retrieval', offset: 7, length: 5 },
+    ],
+    idField: 'id',
   },
 };
 
@@ -160,6 +186,16 @@ async function fetchHfRawFile(url, destPath, fetchImpl = globalThis.fetch, env =
   return { bytes: Buffer.byteLength(text, 'utf8'), url: targetUrl };
 }
 
+export function assertNoTruncatedCells(rows, { dataset, split }) {
+  for (const entry of rows ?? []) {
+    if (Array.isArray(entry?.truncated_cells) && entry.truncated_cells.length > 0) {
+      throw new Error(
+        `Refusing silently truncated HF datasets-server response for ${dataset} (${split}) at row_idx=${entry.row_idx ?? '?'}: truncated_cells=[${entry.truncated_cells.join(', ')}].`,
+      );
+    }
+  }
+}
+
 export async function fetchHfRows(
   { benchId, dataset, config, split, maxRows = 500, idField, targetIds = [], fetchImpl = globalThis.fetch, env = process.env },
   destPath,
@@ -187,14 +223,13 @@ export async function fetchHfRows(
       throw new Error(`HTTP ${resp.status} querying ${baseUrl} for ${dataset} (set HF_TOKEN if gated, or HF_DATASETS_SERVER mirror)`);
     }
     const payload = await resp.json();
+    assertNoTruncatedCells(payload.rows, { dataset, split });
     const batch = (payload.rows ?? []).map((r) => r.row);
     if (batch.length === 0) break;
 
     for (const rawRow of batch) {
       let row = rawRow;
-      if (benchId === 'B11') {
-        row = normalizeBrowseCompRow(rawRow);
-      } else if (benchId === 'B06' && !row.docker_image) {
+      if (benchId === 'B06' && !row.docker_image) {
         row = { ...row, docker_image: resolveB06DockerImage(row) };
       } else if (benchId === 'B07' && !row.docker_image) {
         row = { ...row, docker_image: resolveB07DockerImage(row) };
@@ -214,6 +249,186 @@ export async function fetchHfRows(
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   atomicWriteFileSync(destPath, JSON.stringify(rows, null, 2) + '\n');
   return { count: rows.length };
+}
+
+async function fetchTextChecked(url, { fetchImpl = globalThis.fetch, headers = {}, timeoutMs = 120000 } = {}) {
+  const resp = await fetchImpl(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} fetching ${url}`);
+  }
+  return resp.text();
+}
+
+export async function prepareB11LoCoMo({ url, fetchImpl = globalThis.fetch, env = process.env } = {}, destPath) {
+  const targetUrl = rewriteGitHubUrl(url, env);
+  const rawArr = JSON.parse(await fetchTextChecked(targetUrl, { fetchImpl }));
+  const conversations = {};
+  const items = [];
+  for (const conv of Array.isArray(rawArr) ? rawArr : []) {
+    const sid = String(conv.sample_id ?? '');
+    if (!sid) continue;
+    conversations[sid] = {
+      sample_id: sid,
+      conversation: conv.conversation ?? {},
+    };
+    const qaList = Array.isArray(conv.qa) ? conv.qa : [];
+    for (let qi = 0; qi < qaList.length; qi++) {
+      const q = qaList[qi];
+      items.push({
+        id: `${sid}:q${qi}`,
+        sample_id: sid,
+        qa_index: qi,
+        question: q.question,
+        answer: q.answer ?? null,
+        adversarial_answer: q.adversarial_answer ?? null,
+        evidence: Array.isArray(q.evidence) ? q.evidence : [],
+        category: Number(q.category),
+      });
+    }
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  atomicWriteFileSync(destPath, JSON.stringify({ conversations, items }, null, 2) + '\n');
+  return { count: items.length, conversations: Object.keys(conversations).length, url: targetUrl };
+}
+
+export async function prepareB12Ornn8({ baseUrl, personas, fetchImpl = globalThis.fetch, env = process.env } = {}, destPath) {
+  const mkUrl = (rel) => rewriteGitHubUrl(`${baseUrl.replace(/\/+$/, '')}/${rel}`, env);
+  const parseJsonl = (txt) =>
+    String(txt ?? '')
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l));
+
+  const [inputsTxt, keysTxt] = await Promise.all([
+    fetchTextChecked(mkUrl('exam-inputs.jsonl'), { fetchImpl }),
+    fetchTextChecked(mkUrl('review-only/answer-key.jsonl'), { fetchImpl }),
+  ]);
+  const keyMap = new Map(parseJsonl(keysTxt).map((k) => [String(k.id), k]));
+  const items = [];
+  for (const inp of parseJsonl(inputsTxt)) {
+    const k = keyMap.get(String(inp.id));
+    if (!k) continue;
+    items.push({ ...inp, ...k });
+  }
+
+  const histories = {};
+  for (const p of personas ?? []) {
+    const histTxt = await fetchTextChecked(mkUrl(`histories/${p}.jsonl`), { fetchImpl });
+    histories[p] = parseJsonl(histTxt);
+  }
+
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  atomicWriteFileSync(
+    destPath,
+    JSON.stringify({ version: 'natural-timegrid-20261101-v2', histories, items }, null, 2) + '\n',
+  );
+  return { count: items.length, personas: Object.keys(histories).length };
+}
+
+export async function prepareB13Mrcr(
+  { baseUrl, files, targetIds = [], fetchImpl = globalThis.fetch, env = process.env } = {},
+  destPath,
+) {
+  const needed = new Set((targetIds ?? []).map(String));
+  const out = [];
+  for (const [tag, relPath] of files ?? []) {
+    const url = rewriteHfUrl(`${baseUrl.replace(/\/+$/, '')}/${relPath}`, env);
+    console.log(`[FETCH B13] Streaming Parquet ${tag} <- ${url}`);
+    const resp = await fetchImpl(url, { headers: hfHeaders(env), redirect: 'follow', signal: AbortSignal.timeout(300000) });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} fetching ${url} (try HF_ENDPOINT=https://hf-mirror.com)`);
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    let extraKept = 0;
+    const rows = readParquetColumnsFromBuffer(
+      buf,
+      ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer', 'prompt'],
+      {
+        metaColumns: ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer'],
+        rowPredicate: (meta, rowIdx) => {
+          const tid = `mrcr-${tag}-${rowIdx}`;
+          if (needed.has(tid)) return true;
+          const inWindow =
+            meta.n_chars >= 100000 &&
+            meta.n_chars <= 300000 &&
+            meta.total_messages > 0 &&
+            meta.desired_msg_index / meta.total_messages <= 0.65;
+          if (inWindow && extraKept < 20) {
+            extraKept += 1;
+            return true;
+          }
+          return false;
+        },
+      },
+    );
+    for (const r of rows) {
+      out.push({
+        id: `mrcr-${tag}-${r._rowIdx}`,
+        splitTag: tag,
+        rowIdx: r._rowIdx,
+        n_needles: r.n_needles,
+        desired_msg_index: r.desired_msg_index,
+        total_messages: r.total_messages,
+        n_chars: r.n_chars,
+        random_string_to_prepend: r.random_string_to_prepend,
+        answer: r.answer,
+        prompt: r.prompt,
+      });
+    }
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  atomicWriteFileSync(destPath, JSON.stringify(out, null, 2) + '\n');
+  return { count: out.length };
+}
+
+export async function prepareB14MemoryAgentBench(
+  { dataset, config = 'default', slices = [], fetchImpl = globalThis.fetch, env = process.env } = {},
+  destPath,
+) {
+  const baseUrl = getDatasetsServerBase(env);
+  const contexts = {};
+  const items = [];
+  for (const sl of slices) {
+    const url =
+      `${baseUrl}/rows?dataset=${encodeURIComponent(dataset)}` +
+      `&config=${encodeURIComponent(config)}&split=${encodeURIComponent(sl.split)}&offset=${sl.offset}&length=${sl.length}`;
+    const resp = await fetchImpl(url, { headers: hfHeaders(env), signal: AbortSignal.timeout(120000) });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} querying ${baseUrl} for ${dataset}/${sl.split}`);
+    }
+    const payload = await resp.json();
+    assertNoTruncatedCells(payload.rows, { dataset, split: sl.split });
+    for (const entry of payload.rows ?? []) {
+      const row = entry.row ?? {};
+      const rowIdx = entry.row_idx;
+      const contextKey = `${sl.split}:${rowIdx}`;
+      const source = row.metadata?.source ?? sl.split;
+      contexts[contextKey] = {
+        split: sl.split,
+        rowIdx,
+        source,
+        context: String(row.context ?? ''),
+      };
+      const questions = Array.isArray(row.questions) ? row.questions : [];
+      const answers = Array.isArray(row.answers) ? row.answers : [];
+      for (let qi = 0; qi < questions.length; qi++) {
+        const ans = Array.isArray(answers[qi]) ? answers[qi] : [answers[qi]];
+        items.push({
+          id: `${contextKey}:q${qi}`,
+          contextKey,
+          split: sl.split,
+          rowIdx,
+          source,
+          questionIdx: qi,
+          question: String(questions[qi] ?? ''),
+          answers: ans.map((a) => String(a ?? '')).filter(Boolean),
+        });
+      }
+    }
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  atomicWriteFileSync(destPath, JSON.stringify({ contexts, items }, null, 2) + '\n');
+  return { count: items.length, contexts: Object.keys(contexts).length };
 }
 
 function collectDockerImages(benchId, items) {
@@ -540,6 +755,7 @@ export async function prepareDatasets({
   pullDocker = false,
   setupPython = true,
   buildB05 = true,
+  force = false,
   maxRows = 500,
   taskIdsByBench = null,
   env = process.env,
@@ -594,7 +810,7 @@ export async function prepareDatasets({
 
     if (dl) {
       const destPath = path.join(datasetsDir, dl.outFile);
-      if (fs.existsSync(destPath)) {
+      if (fs.existsSync(destPath) && !force) {
         console.log(`[CACHED] ${bid} -> ${destPath}`);
         report.push({ benchId: bid, status: 'cached', path: destPath });
       } else if (dl.kind === 'hf-raw') {
@@ -608,6 +824,22 @@ export async function prepareDatasets({
           { benchId: bid, ...dl, maxRows: effMaxRows, targetIds: targetTaskIds, fetchImpl, env },
           destPath,
         );
+        report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
+      } else if (dl.kind === 'github-locomo') {
+        console.log(`[FETCH] ${bid} <- ${rewriteGitHubUrl(dl.url, env)}`);
+        const res = await prepareB11LoCoMo({ ...dl, fetchImpl, env }, destPath);
+        report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
+      } else if (dl.kind === 'github-ornn8') {
+        console.log(`[FETCH] ${bid} <- ${rewriteGitHubUrl(dl.baseUrl, env)}`);
+        const res = await prepareB12Ornn8({ ...dl, fetchImpl, env }, destPath);
+        report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
+      } else if (dl.kind === 'hf-parquet-mrcr') {
+        console.log(`[FETCH] ${bid} <- HuggingFace openai/mrcr Parquet slices`);
+        const res = await prepareB13Mrcr({ ...dl, targetIds: targetTaskIds, fetchImpl, env }, destPath);
+        report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
+      } else if (dl.kind === 'hf-rows-mab') {
+        console.log(`[FETCH] ${bid} <- HuggingFace ${dl.dataset}`);
+        const res = await prepareB14MemoryAgentBench({ ...dl, fetchImpl, env }, destPath);
         report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
       }
 
@@ -677,6 +909,7 @@ if (isEntry) {
     pullDocker: Boolean(flags['pull-docker']),
     setupPython: !Boolean(flags['no-python']),
     buildB05: !Boolean(flags['no-b05']),
+    force: Boolean(flags.force),
     maxRows: flags['max-rows'] ? Number(flags['max-rows']) : 500,
   });
   console.log(JSON.stringify(res, null, 2));

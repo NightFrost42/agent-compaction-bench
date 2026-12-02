@@ -4,7 +4,7 @@
 
 **中立、模型无关、子进程严格隔离的 AI Agent 上下文压缩评测台。**
 
-把各家插件与压缩算法放在同一套真实代理任务（`P0` + `B01–B11`）上跑出反失真 **Metrics v2** 帕累托榜单、KV 缓存恢复曲线与中英双语离线交互报告。
+把各家插件与压缩算法放在同一套真实代理任务（`P0` + `B01–B14`）上跑出反失真 **Metrics v2** 帕累托榜单、KV 缓存恢复曲线与中英双语离线交互报告。
 
 [简体中文](README.zh-CN.md) · [English](README.md)
 
@@ -14,7 +14,7 @@
 
 子进程隔离 · Metrics v2 · 2 维 ε-帕累托前沿 · KV 缓存恢复 · 中英双语离线报告
 
-[效果预览](#首屏直出报告效果图b01b11--gpt-41-脱敏示例) · [存储与费用预估](#磁盘空间与-api-费用提前说明storage--api-cost-guide) · [极速上手](#3-步极速上手doctor--init--run---profile-smoke) · [适配契约](#适配契约dsh-plugin-与脱离-dsh-的-generic-fn) · [横评与权重](#多方横评自定义题量--bench-limits与权重回放--weights) · [更新日志](CHANGELOG.md)
+[效果预览](#首屏直出报告效果图b01b14--gpt-41-脱敏示例) · [存储与费用预估](#磁盘空间与-api-费用提前说明storage--api-cost-guide) · [极速上手](#3-步极速上手doctor--init--run---profile-smoke) · [适配契约](#适配契约dsh-plugin-与脱离-dsh-的-generic-fn) · [横评与权重](#多方横评自定义题量--bench-limits与权重回放--weights) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -31,7 +31,7 @@
 
 ---
 
-## 首屏直出报告效果图（`B01–B11` · `GPT-4.1` 脱敏示例）
+## 首屏直出报告效果图（`B01–B14` · `GPT-4.1` 脱敏示例）
 
 > 以下图表与数据由 **`npm run sample-report`** 调用真实统计与绘图引擎直接生成（零网络零费用可本地一键复现）。
 > 完整报告样例：[**中文完整版 `report.md`**](./examples/sample-report/zh/report.md) · [**离线交互式 `report.html`**](./examples/sample-report/zh/report.html) · [**机器可读 `summary.json`**](./examples/sample-report/zh/summary.json)
@@ -46,16 +46,16 @@
 
 | 排名 | 压缩方案 | 帕累托 | 有效题库 | 平均完成率 % | 任务池化均分 % | 任务池化保持 % | 等题库比值 % | 加权几何 R (×) | 平均压缩耗时 | 平均端到端 (s) | 端到端 Δ% | 总费用 (USD) | 总费用 Δ% | 总步数 Δ% |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (质量领先) | 10 | 100.00% | 78.14% | 118.96% | 118.98% | 3.25× | 14867 ms | 76.2 s | +19.6% | \$2.21 | +32.0% | +10.2% |
-| 2 | `plugin-b-inline` | — | 10 | 100.00% | 60.27% | 91.76% | 92.54% | 2.06× | N/A (inline) | 113.1 s | +77.6% | \$3.23 | +93.1% | +12.6% |
-| 3 | `dsh-basic` | ★ Frontier (高压缩) | 10 | 96.97% | 50.86% | 77.44% | 77.24% | 4.00× | 10751 ms | 66.8 s | +9.9% | \$1.42 | -15.1% | +1.4% |
+| 1 | `plugin-a` | ★ Frontier (质量领先) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 3.27× | 13344 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
+| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 2.08× | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
+| 3 | `dsh-basic` | ★ Frontier (高压缩) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 4.19× | 9549 ms | 56.5 s | +10.5% | \$1.53 | -18.0% | +1.3% |
 
 #### 相对 `dsh-basic` 五维直面对比（Win/Tie/Loss）
 
 | 竞品方案 | 配对题库 (任务) | 题库 胜-平-负 | 单题 胜-平-负 | 准确率差值 | 压缩率差值 | 压缩耗时差 | 端到端耗时差 (s / %) | 缓存命中差值 | 总费用差 / 步数差 |
 |---|---:|---|---|---:|---:|---|---|---:|---|
-| `plugin-a` | 11 (44) | 10W-1T-0L | 21W-23T-0L | +27.27 pp | -0.75× | +4710 ms | +5.7 s (+8.6%) | +4.94 pp | +47.4% / +8.6% |
-| `plugin-b-inline` | 11 (44) | 6W-4T-1L | 14W-26T-4L | +9.41 pp | -1.93× | N/A (inline) | +41.1 s (+61.5%) | -15.43 pp | +115.8% / +10.9% |
+| `plugin-a` | 14 (56) | 13W-1T-0L | 29W-27T-0L | +26.79 pp | -0.93× | +4284 ms | +5.3 s (+9.3%) | +5.31 pp | +50.2% / +10.9% |
+| `plugin-b-inline` | 14 (56) | 7W-6T-1L | 20W-31T-5L | +7.88 pp | -2.10× | N/A (inline) | +34.9 s (+61.7%) | -15.05 pp | +119.4% / +13.0% |
 
 </details>
 
@@ -78,16 +78,17 @@
 | 档位 | 包含题库 | Job 数 (3 臂) | 预计新增磁盘 | 前置软件要求 | 经验 Token (In / Out) | 参考费用 (轻量 `$0.25/$1` vs 旗舰 `$2.5/$10`) |
 |---|---|---:|---:|---|---|---|
 | `smoke` | `P0` | 3 | `0 MB` | Node `>= 20` | `0.56M / 0.01M` | `$0.07–$0.09` / `$0.68–$0.94` |
-| `core` *(默认)* | `P0, B01–B04, B11` | 87 | `~67 MB` | Node `>= 20` | `15.54M / 0.62M` | `$2.32–$3.05` / `$23.17–$30.46` |
-| `quick` | 7 个抽样题库 | 54 | `~4.5 GB` | Node + Docker + Python `>= 3.10` | `10.39M / 0.35M` | `$1.48–$1.97` / `$14.83–$19.70` |
-| `full` | `P0, B01–B11` | 144 | `~23.6 GB` | Node + Docker + Python `>= 3.10` + Git | `35.28M / 1.59M` | `$5.45–$7.10` / `$54.48–$71.01` |
+| `core` *(默认)* | `P0, B01–B04, B11–B14` | 276 | `~70 MB` | Node `>= 20` | `29.27M / 0.91M` | `$4.11–$5.49` / `$41.14–$54.86` |
+| `roleplay` | `B01, B11, B12` | 138 | `~43 MB` | Node `>= 20` | `10.97M / 0.28M` | `$1.47–$1.99` / `$14.75–$19.89` |
+| `quick` | 10 个抽样题库 | 78 | `~4.6 GB` | Node + Docker + Python `>= 3.10` | `11.54M / 0.35M` | `$1.61–$2.15` / `$16.10–$21.51` |
+| `full` | `P0, B01–B14` | 333 | `~24.1 GB` | Node + Docker + Python `>= 3.10` + Git | `49.01M / 1.88M` | `$7.24–$9.54` / `$72.44–$95.41` |
 
 ```bash
 # 零下载、零费用查看完整存储空间与 API 费用预检（支持 --lang zh/en）
 node cli.mjs run --config bench.config.json --profile core --dry-run --lang zh
 
 # 自动下载缺失题库 / 拉取或构建 Docker 镜像 / 配置 B09·B10 Python venv（-y 跳过确认直接开跑）
-node cli.mjs run --config bench.config.json --profile b01-b11 -y
+node cli.mjs run --config bench.config.json --profile b01-b14 -y
 
 # 禁用自动准备（若缺少题库或镜像直接报错并给出可复制的 prepare 命令）
 node cli.mjs run --config bench.config.json --profile core --no-auto-prepare
@@ -125,7 +126,7 @@ node cli.mjs run --config bench.config.json --profile smoke
 
 ```text
 cli.mjs / scheduler.mjs（受控并发 1–4、429 降速、队列尾 --job-retries、文件锁账本）
-   └── 独立 worker 子进程 (P0, B01–B11)
+   └── 独立 worker 子进程 (P0, B01–B10)
          └── lib/session-runner.mjs（独立 wire 代理 + 端到端耗时 / KV 缓存采集）
                └── adapters/
                      ├── uncompressed.mjs   （裸跑基线，无需 DSH）
@@ -141,7 +142,7 @@ cli.mjs / scheduler.mjs（受控并发 1–4、429 降速、队列尾 --job-retr
 ```bash
 npm run check            # 检查全部 .mjs 语法 + 开源仓库洁净度扫描（含示例报告 HTML/SVG）
 npm test                 # 运行全量离线单测与集成测试
-npm run test:full-suite  # 运行 B01-B11 清单、自定义算法活链路 mock、4 臂报告与只读回放集成测试
+npm run test:full-suite  # 运行 B01-B14 清单、自定义算法活链路 mock、4 臂报告与只读回放集成测试
 npm run sample-report    # 一键重新生成 examples/sample-report/{en,zh} 脱敏演示报告
 ```
 
@@ -151,10 +152,10 @@ npm run sample-report    # 一键重新生成 examples/sample-report/{en,zh} 脱
 
 ### 1. Core（1 分钟开跑，纯 Node.js + API，无需 Docker / Python）
 
-**包含题库（`--profile core`）**：`P0`（合成冒烟校准）、`B01`（LongMemEval）、`B02`（Complex-IF）、`B03`（Compact-Bench）、`B04`（多阶段代码审计）、`B11`（BrowseComp-Plus）。
+**包含题库（`--profile core`）**：`P0`（合成冒烟校准）、`B01`（LongMemEval）、`B02`（Complex-IF）、`B03`（Compact-Bench）、`B04`（多阶段代码审计）、`B11`（LoCoMo）、`B12`（Ornn8 中文陪伴记忆）、`B13`（OpenAI MRCR）、`B14`（MemoryAgentBench）。长对话/陪伴专项：`--profile roleplay`（`B01, B11, B12`）。
 
 - **前置依赖**：仅需 Node.js `>= 20.0.0` 与任意 OpenAI 兼容 API Key。
-- **默认测试臂（`uncompressed`, `dsh-basic`, `sliding-window`）**：[`config.example.json`](./config.example.json) 与 [`config.arena.example.json`](./config.arena.example.json) 默认包含 `uncompressed` 与 `dsh-basic`。
+- **默认测试臂（`uncompressed`, `dsh-basic`, `sliding-window`）与内置 `naive-summary`**：[`config.example.json`](./config.example.json) 与 [`config.arena.example.json`](./config.arena.example.json) 默认包含 `uncompressed` 与 `dsh-basic`；也可通过 `--arms uncompressed,naive-summary,dsh-basic,...` 启用脱离 DSH 的 `~5×` 朴素单轮摘要帕累托基线（无裁剪与召回工具）。
 - **DSH 宿主模块探测**：自动探测本机 DeepSeek Harness；自定义安装目录可传 `--host-modules <node_modules目录>` 或设置 `DSH_HOST_MODULES` / `DSH_TEST_NODE_MODULES`。
 - **纯算法无 DSH 模式（`--no-dsh`）**：传入 `--no-dsh` 后默认仅跑 `uncompressed,sliding-window` 且跳过 `vs dsh-basic` 对照表。
 
@@ -168,7 +169,7 @@ node cli.mjs run --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_K
 
 # 1. 查看题库与协议 -> 下载 Core 数据集到被 git 忽略的 .cache/
 node cli.mjs prepare --list
-node cli.mjs prepare --benchmarks B01,B02,B03,B11
+node cli.mjs prepare --benchmarks B01,B02,B03
 
 # 2. 跑 Core 套件（带上游故障队尾自动重试 --job-retries 2）
 node cli.mjs run \
@@ -227,7 +228,7 @@ node cli.mjs run \
      "scripts": {
        "bench:smoke": "acb run --config ./bench.config.json --profile smoke",
        "bench:core": "acb run --config ./bench.config.json --profile core",
-       "bench:full": "acb run --config ./bench.config.json --profile b01-b11"
+       "bench:full": "acb run --config ./bench.config.json --profile b01-b10"
      }
    }
    ```
@@ -279,7 +280,7 @@ node cli.mjs run \
 ```bash
 node cli.mjs run \
   --config my-arena.json \
-  --profile b01-b11 \
+  --profile b01-b10 \
   --sampling random --seed 2026 --limit 4 \
   --bench-limits B01:8,B02:6,B06:6 \
   --job-retries 2 \
@@ -296,11 +297,11 @@ node cli.mjs report --run-dir runs/run-2026-11-30T12-00-00Z --out-dir runs/repla
 node cli.mjs report \
   --run-dir runs/run-2026-11-30T12-00-00Z \
   --out-dir runs/replay-custom-weights \
-  --weights coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5 \
+  --weights coding:30,memory:20,precision:15,instruction:15,fidelity:10,policy:10 \
   --lang zh
 
 # 常用控制开关（run / report / replay 均支持）：
-#   --weights <csv>        按题库 ID (B01:2,B06:3) 或 6 大能力类 (memory,instruction,fidelity,coding,policy,web) 配权，不可混用
+#   --weights <csv>        按题库 ID (B01:2,B06:3) 或 6 大能力类 (memory,precision,instruction,fidelity,coding,policy) 配权，不可混用
 #   --lang <en|zh>         report.md / charts/*.svg / report.html 初始语言（HTML 仍支持右上角实时切换）
 #   --official-only        全局剔除合成题库（P0 / B04）
 #   --no-charts            跳过生成 charts/*.svg 与 report.html
@@ -330,7 +331,7 @@ runs/run-2026-12-01T12-00-00Z/
 
 ## 上游基准数据集与开源协议
 
-> **压力改造透明披露**：`P0` 与 `B04` 为本仓库内置合成基准；`B02`（`Complex-IF`）额外叠加了长审核日志上下文填充与 4 条程序化格式校验；`B11`（`BrowseComp-Plus`）额外叠加了网页间接提示词注入安全测试（`r2`）；其余 `B01, B03, B05–B10` 均保持官方公开题库原貌（`Official`）。
+> **压力改造透明披露**：`P0` 与 `B04` 为本仓库内置合成基准；`B02`（`Complex-IF`）额外叠加了长审核日志上下文填充与 4 条程序化格式校验；其余 `B01, B03, B05–B14` 均保持官方公开题库原貌（`Official`）。
 
 | ID | 基准名称 | 层级 | 来源分类 | 上游来源与补充说明 | License |
 |---|---|---|---|---|---|
@@ -345,7 +346,10 @@ runs/run-2026-12-01T12-00-00Z/
 | `B08` | SWE-bench Pro | 2 (Ext) | 官方原题 | [ScaleAI/SWE-bench_Pro](https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro) | Apache-2.0 |
 | `B09` | AppWorld | 3 (Ext) | 官方原题 | [stonybrooknlp/appworld](https://github.com/stonybrooknlp/appworld) | Apache-2.0 |
 | `B10` | tau2-bench | 3 (Ext) | 官方原题 | [sierra-research/tau2-bench](https://github.com/sierra-research/tau2-bench) | MIT |
-| `B11` | BrowseComp-Plus | 3 (Core) | 官方+压力 | [Tevatron/browsecomp-plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus) *（+ 网页间接提示词注入安全检验）* | MIT |
+| `B11` | LoCoMo | 1 (Core) | 官方原题 | [snap-research/locomo](https://github.com/snap-research/locomo) *（超长多会话对话记忆 + cat-5 对抗拒答）* | CC-BY-NC-4.0 |
+| `B12` | Ornn8 Companion Memory | 1 (Core) | 官方原题 | [Ornn8/chat-memory-benchmark](https://github.com/Ornn8/chat-memory-benchmark) *（公开 `natural-timegrid` 开发集）* | MIT |
+| `B13` | OpenAI MRCR | 1 (Core) | 官方原题 | [openai/mrcr](https://huggingface.co/datasets/openai/mrcr) *（2/4/8 针精确指代召回，100% 确定性判分）* | MIT |
+| `B14` | MemoryAgentBench | 1 (Core) | 官方原题 | [ai-hyz/MemoryAgentBench](https://huggingface.co/datasets/ai-hyz/MemoryAgentBench) *（冲突消解与高精度事件检索）* | Apache-2.0 |
 
 ## 更新日志与开源协议
 

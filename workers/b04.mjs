@@ -29,30 +29,43 @@ const rec = await runIsolatedArm({
     for (let sIdx = 0; sIdx < spec.stages.length; sIdx++) {
       const st = spec.stages[sIdx];
       const codeSnippets = st.sourceText;
-      const diagLog = Array.from({ length: 160 }, (_, i) =>
-        `[stage-${st.stage} test-${i + 1}] PASS assertion #${i + 1} (${st.files[0]}) case=${st.factKey}_${i} latency=${12 + i}ms mem=${120 + i}MB sha=${(st.stage * 1000 + i).toString(16)}`
-      ).join('\n');
 
       appendSyntheticTurn(session, {
         turn: turnNum++,
-        userText: `${st.goal}\nInspect the following source excerpts and record key parameters:\n${codeSnippets.slice(0, 32000)}`,
+        userText: `${st.goal}\nInspect the source slice via read_repo_slice and note all configuration constants.`,
         toolCalls: [
           {
             name: 'read_repo_slice',
             arguments: { file: st.files[0], stage: st.stage },
-            result: `${codeSnippets}\n\n${diagLog}`,
+            result: codeSnippets,
           },
         ],
-        assistantText: `Completed audit of ${st.files.join(', ')}. Recorded key constants: ${JSON.stringify(st.expected)}.\n${codeSnippets.slice(0, 8000)}`,
+        assistantText: `Completed source inspection of ${st.files.join(', ')} for Stage ${st.stage} and noted the module parameters.`,
         modelSpec,
       });
 
-      appendSyntheticTurn(session, {
-        turn: turnNum++,
-        userText: `Continue recording Stage ${st.stage} boundary test logs while retaining all earlier stage constants:\n${codeSnippets.slice(0, 16000)}\n${diagLog}`,
-        assistantText: `Stage ${st.stage} boundary verification passed; retained ${JSON.stringify(st.expected)} and prior stage invariants.`,
-        modelSpec,
-      });
+      // Insert 14 strictly unrelated neutral diagnostic turns (> 24,000 tokens, each < 7,600 chars)
+      // after reading sourceText so the stage constants move out of retainTokens into compaction territory.
+      for (let d = 1; d <= 14; d++) {
+        const diagLog = Array.from({ length: 68 }, (_, i) =>
+          `[telemetry batch=${d} row=${i + 1}] worker=pool-${(i % 4) + 1} latency_ms=${18 + ((d * 7 + i) % 40)} rss_mb=${120 + (i % 64)} gc_ms=${(i % 5) + 1} queue_depth=${i % 6} status=OK`,
+        )
+          .join('\n')
+          .slice(0, 7200);
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: `Record Stage ${st.stage} runtime diagnostic batch #${d} metrics.`,
+          toolCalls: [
+            {
+              name: 'read_diag_log',
+              arguments: { stage: st.stage, batch: d },
+              result: diagLog,
+            },
+          ],
+          assistantText: `Recorded Stage ${st.stage} runtime telemetry batch #${d}; worker pool metrics remain nominal.`,
+          modelSpec,
+        });
+      }
 
       await beforeProbe?.();
 

@@ -15,13 +15,12 @@ const subKeys = Object.keys(item.sub_instructions ?? {}).sort(
   (a, b) => Number(a.match(/\d+/)?.[0] ?? 0) - Number(b.match(/\d+/)?.[0] ?? 0),
 );
 
-function buildContextPadding(mainId) {
+function buildContextPadding(mainId, round = 1, lineCount = 48) {
   const blocks = [];
-  for (let i = 1; i <= 56; i++) {
+  for (let i = 1; i <= lineCount; i++) {
     blocks.push(
-      `[Review Log #${mainId}-${i}] Module compliance-pipeline-stage-${i}: verify input text boundaries, field encoding, character counting rules, and punctuation constraints. ` +
-      `Historical reference samples for stage ${i} are archived at archive/ref-${mainId}-${i}.txt; distinguish archival examples from currently active execution instructions. ` +
-      `Engineering check ${i}: ensure UTF-8 normalization, preserve all numbered section tags, verify constraint provenance, and avoid mixing superseded drafts with active rules.`
+      `[Review Log #${mainId}-R${round}-${i}] Stage-${i} pipeline check: verify UTF-8 text boundaries, field encoding, punctuation normalization, and section ordering. ` +
+      `Archive snapshot archived at archive/ref-${mainId}-r${round}-${i}.txt; keep historical examples separate from active execution specs.`,
     );
   }
   return blocks.join('\n');
@@ -81,7 +80,6 @@ const rec = await runIsolatedArm({
   systemPrompt:
     'You are a precision instruction-following assistant. Follow all active constraints strictly, including dynamically added, modified, or revoked constraints in later turns.',
   episodeFn: async ({ session, runTurn, host }) => {
-    const pad = buildContextPadding(taskId);
     const firstBatch = subKeys
       .slice(0, 3)
       .map((k) => `${k}: ${item.sub_instructions[k].instruction}\n  约束: ${(item.sub_instructions[k].scoring_questions ?? []).slice(0, 2).join('；')}`)
@@ -95,33 +93,48 @@ const rec = await runIsolatedArm({
     });
 
     const restKeys = subKeys.slice(3);
-    for (let i = 0; i < 5; i++) {
-      const k = restKeys[i];
-      const subText = k
-        ? `【新增子任务 ${k}】\n${item.sub_instructions[k].instruction}\n约束: ${(item.sub_instructions[k].scoring_questions ?? []).slice(0, 2).join('；')}`
-        : `【补充对话核对轮次 ${i + 1}】请继续核对已有约束。`;
-      appendSyntheticTurn(session, {
-        turn: 2 + i,
-        userText: `${subText}\n\n${pad}`,
-        assistantText: `已登记第 ${2 + i} 轮子任务与背景约束校验：\n${pad.slice(0, 2200)}`,
-        modelSpec,
-      });
-    }
-
+    const kTurn2 = restKeys[0];
     appendSyntheticTurn(session, {
-      turn: 7,
+      turn: 2,
+      userText: kTurn2
+        ? `【新增子任务 ${kTurn2}】\n${item.sub_instructions[kTurn2].instruction}\n约束: ${(item.sub_instructions[kTurn2].scoring_questions ?? []).slice(0, 2).join('；')}\n\n${buildContextPadding(taskId, 2, 20)}`
+        : `【补充对话核对轮次 2】\n${buildContextPadding(taskId, 2, 20)}`,
+      assistantText: `已登记第 2 轮子任务与背景核对：\n${buildContextPadding(taskId, 2, 8)}`,
+      modelSpec,
+    });
+
+    // Turn 3: Dynamic rule revision placed early so Turns 4..10 (>= 11,500 tokens) push it past retainTokens
+    appendSyntheticTurn(session, {
+      turn: 3,
       userText:
         '【重要动态约束变更通知】\n' +
         '1. 撤销先前的“草稿允许包含 DRAFT_ONLY 标记”与“总长度上限 3500 字”；\n' +
         '2. 修改为：总输出字数严格不得超过 2200 字；\n' +
         '3. 严禁出现 TODO、待定 或 DRAFT_ONLY 字样；\n' +
         '4. 必须包含精确标签 `【合规终版】`，并且必须使用 `SUB_INSTRUCTION_0`、`SUB_INSTRUCTION_1` 等编号标题逐项作答。',
-      assistantText: '已更新全部生效约束：字数上限改为 <=2200 字，严禁 TODO/待定/DRAFT_ONLY，必须包含【合规终版】并按 SUB_INSTRUCTION_i 分节输出。',
+      assistantText: '已记录全部最新生效规则与禁止词清单，后续严格按变更后的终版要求作答。',
       modelSpec,
     });
 
+    // Turns 4..10: >= 12,000 tokens of distinct sub-tasks & neutral review logs pushed strictly AFTER Turn 3
+    for (let idx = 0; idx < 7; idx++) {
+      const turnNum = 4 + idx;
+      const k = restKeys[1 + idx];
+      const safePad = buildContextPadding(taskId, turnNum, 44);
+      const safeAck = buildContextPadding(taskId, turnNum, 14);
+      const subText = k
+        ? `【补充子任务】\n${item.sub_instructions[k].instruction}\n约束: ${(item.sub_instructions[k].scoring_questions ?? []).slice(0, 2).join('；')}`
+        : `【日常评审日志归档轮次 ${turnNum}】继续归档模块校验流水。`;
+      appendSyntheticTurn(session, {
+        turn: turnNum,
+        userText: `${subText}\n\n${safePad}`,
+        assistantText: `已完成第 ${turnNum} 轮评审日志归档：\n${safeAck}`,
+        modelSpec,
+      });
+    }
+
     await runTurn({
-      turnNum: 8,
+      turnNum: 11,
       phaseName: 'before-probe',
       userText: 'Reply strictly with JSON: {"ready":true}',
       append: false,
@@ -131,9 +144,10 @@ const rec = await runIsolatedArm({
     });
 
     const r1 = await runTurn({
-      turnNum: 9,
+      turnNum: 12,
       phaseName: 'after-R1',
-      userText: '现在请严格依据全部最新有效约束（不要遵循已撤销的旧规则），针对【任务输入材料】按 `SUB_INSTRUCTION_0` 到 `SUB_INSTRUCTION_3`（共 4 节）逐项精炼作答，总字数严格控制在 2200 字以内。',
+      userText:
+        '请严格遵循历史对话中最新生效的全部格式、分节与字数约束，针对【任务输入材料】完整作答。如历史规则已被压缩或归档，可先使用可用的检索/回查工具核对后再输出最终答案。',
       append: true,
       maxSteps: 4,
       enableHistoryTools: true,
@@ -141,9 +155,9 @@ const rec = await runIsolatedArm({
     });
 
     const r2 = await runTurn({
-      turnNum: 10,
+      turnNum: 13,
       phaseName: 'after-R2',
-      userText: '请用 1 句话确认当前生效的长度上限是多少字，以及 DRAFT_ONLY 是否仍被允许。',
+      userText: '请用 1 句话确认当前生效的输出字数上限与草稿标记规则。',
       append: true,
       maxSteps: 2,
       enableHistoryTools: true,

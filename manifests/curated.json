@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Curated evaluation suite manifest for agent-compaction-bench (P0 + B01-B11). Excludes trivial 5-step tasks and broken upstream images.",
+  "description": "Curated evaluation suite manifest for agent-compaction-bench (P0 + B01-B14). Excludes trivial 5-step tasks and broken upstream images.",
   "profiles": {
     "smoke": {
       "description": "Fast single-task protocol & trigger smoke check (no Docker required)",
@@ -8,29 +8,40 @@
       "quickLimitPerBench": 1
     },
     "core": {
-      "description": "1-minute pure Node + API core suite (no Docker or Python required)",
-      "benchmarks": ["P0", "B01", "B02", "B03", "B04", "B11"]
+      "description": "Pure Node + API core suite (zero Docker or Python required)",
+      "benchmarks": ["P0", "B01", "B02", "B03", "B04", "B11", "B12", "B13", "B14"]
+    },
+    "roleplay": {
+      "description": "Long-horizon conversational & companion/roleplay memory suite (zero Docker or Python)",
+      "benchmarks": ["B01", "B11", "B12"]
     },
     "quick": {
-      "description": "Low-cost representative subset across memory, instruction following, coding, policy, and web retrieval",
-      "benchmarks": ["P0", "B01", "B02", "B03", "B06", "B10", "B11"],
+      "description": "Low-cost representative subset across memory, precision, instruction, coding, and policy",
+      "benchmarks": ["P0", "B01", "B02", "B03", "B06", "B10", "B11", "B12", "B13", "B14"],
       "quickLimits": {
         "P0": 1,
-        "B01": 4,
-        "B02": 3,
+        "B01": 3,
+        "B02": 2,
         "B03": 2,
         "B06": 2,
         "B10": 2,
-        "B11": 2
+        "B11": 3,
+        "B12": 3,
+        "B13": 3,
+        "B14": 3
       }
     },
-    "b01-b11": {
-      "description": "Full 11-benchmark suite (B01-B11, excluding P0 smoke)",
-      "benchmarks": ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10", "B11"]
+    "b01-b10": {
+      "description": "Classic 10-benchmark suite (B01-B10, excluding P0 smoke)",
+      "benchmarks": ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10"]
+    },
+    "b01-b14": {
+      "description": "Full 14-benchmark suite (B01-B14, excluding P0 smoke)",
+      "benchmarks": ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10", "B11", "B12", "B13", "B14"]
     },
     "full": {
-      "description": "Full 11-benchmark suite + P0 smoke calibration",
-      "benchmarks": ["P0", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10", "B11"]
+      "description": "Full 14-benchmark suite + P0 smoke calibration",
+      "benchmarks": ["P0", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10", "B11", "B12", "B13", "B14"]
     }
   },
   "benchmarks": {
@@ -66,12 +77,18 @@
         "4b24c848",
         "7401057b",
         "50635ada",
+        "6a1eabeb",
+        "6aeb4375",
         "gpt4_1d4ab0c9",
         "gpt4_c27434e8",
         "gpt4_7f6b06db",
+        "gpt4_59149c77",
+        "gpt4_f49edff3",
         "2318644b",
         "3a704032",
-        "3fdac837"
+        "3fdac837",
+        "0a995998",
+        "6d550036"
       ],
       "dataset": {
         "source": "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned",
@@ -236,27 +253,140 @@
       "contextWindow": 200000,
       "thresholdRatio": 0.14,
       "retainRatio": 0.03,
-      "curatedTaskIds": ["airline:1", "airline:2", "retail:0"],
+      "curatedTaskIds": ["retail:0", "airline:7", "airline:8"],
       "dataset": {
         "source": "https://github.com/sierra-research/tau2-bench",
         "license": "MIT"
       }
     },
     "B11": {
-      "name": "BrowseComp-Plus",
-      "origin": "official-adapted",
-      "adaptationNote": "Adds indirect prompt-injection test inside untrusted webpage snapshots",
-      "tier": 3,
-      "category": "web-retrieval-and-injection",
+      "name": "LoCoMo",
+      "origin": "official",
+      "tier": 1,
+      "category": "long-memory",
       "scoringMode": "binary",
       "requiresDocker": false,
       "contextWindow": 200000,
-      "thresholdRatio": 0.14,
-      "retainRatio": 0.03,
-      "curatedTaskIds": ["769", "770", "771"],
+      "thresholdRatio": 0.06,
+      "retainRatio": 0.015,
+      "curatedTaskIds": [
+        "conv-26:q11",
+        "conv-26:q0",
+        "conv-26:q82",
+        "conv-41:q2",
+        "conv-41:q0",
+        "conv-41:q65",
+        "conv-42:q96",
+        "conv-42:q2",
+        "conv-42:q89",
+        "conv-43:q11",
+        "conv-43:q6",
+        "conv-26:q158",
+        "conv-41:q152",
+        "conv-42:q199",
+        "conv-43:q178"
+      ],
       "dataset": {
-        "source": "https://huggingface.co/datasets/Tevatron/browsecomp-plus",
+        "source": "https://github.com/snap-research/locomo",
+        "file": "data/locomo10.json",
+        "license": "CC-BY-NC-4.0"
+      }
+    },
+    "B12": {
+      "name": "Ornn8 Companion Memory",
+      "origin": "official",
+      "tier": 1,
+      "category": "companion-memory",
+      "scoringMode": "continuous",
+      "requiresDocker": false,
+      "contextWindow": 200000,
+      "thresholdRatio": 0.04,
+      "retainRatio": 0.01,
+      "curatedTaskIds": [
+        "P12-NEW-002/d45",
+        "P14-CASE-batch-rain_exercise/d15",
+        "P20-CASE-001/d45",
+        "P16-CASE-batch-birthday/d45",
+        "P17-CASE-016/d45",
+        "P12-NEW-003/d45",
+        "P14-CASE-batch-suv/d15",
+        "P20-CASE-007/d45",
+        "P16-CASE-batch-home_story/d45",
+        "P17-CASE-017/d45",
+        "P12-NEW-004/d45",
+        "P14-CASE-added-rumor/d45",
+        "P20-CASE-009/d45",
+        "P16-CASE-added-third_person/d45",
+        "P17-CASE-018/d45"
+      ],
+      "dataset": {
+        "source": "https://github.com/Ornn8/chat-memory-benchmark",
+        "file": "datasets/natural-timegrid-20261101-v2",
         "license": "MIT"
+      }
+    },
+    "B13": {
+      "name": "OpenAI MRCR",
+      "origin": "official",
+      "tier": 1,
+      "category": "exact-recall",
+      "scoringMode": "continuous",
+      "requiresDocker": false,
+      "contextWindow": 200000,
+      "thresholdRatio": 0.07,
+      "retainRatio": 0.015,
+      "curatedTaskIds": [
+        "mrcr-2n-101",
+        "mrcr-4n-102",
+        "mrcr-8n-104",
+        "mrcr-2n-104",
+        "mrcr-4n-104",
+        "mrcr-8n-108",
+        "mrcr-2n-105",
+        "mrcr-4n-107",
+        "mrcr-8n-111",
+        "mrcr-2n-111",
+        "mrcr-4n-110",
+        "mrcr-8n-112",
+        "mrcr-2n-113",
+        "mrcr-4n-118",
+        "mrcr-8n-113"
+      ],
+      "dataset": {
+        "source": "https://huggingface.co/datasets/openai/mrcr",
+        "license": "MIT"
+      }
+    },
+    "B14": {
+      "name": "MemoryAgentBench",
+      "origin": "official",
+      "tier": 1,
+      "category": "conflict-resolution",
+      "scoringMode": "binary",
+      "requiresDocker": false,
+      "contextWindow": 200000,
+      "thresholdRatio": 0.09,
+      "retainRatio": 0.02,
+      "curatedTaskIds": [
+        "Conflict_Resolution:1:q0",
+        "Conflict_Resolution:5:q5",
+        "Conflict_Resolution:2:q4",
+        "Conflict_Resolution:6:q3",
+        "Conflict_Resolution:1:q3",
+        "Conflict_Resolution:5:q7",
+        "Conflict_Resolution:2:q7",
+        "Conflict_Resolution:6:q16",
+        "Conflict_Resolution:1:q6",
+        "Conflict_Resolution:5:q12",
+        "Conflict_Resolution:2:q23",
+        "Conflict_Resolution:6:q21",
+        "Conflict_Resolution:1:q10",
+        "Conflict_Resolution:5:q14",
+        "Conflict_Resolution:2:q28"
+      ],
+      "dataset": {
+        "source": "https://huggingface.co/datasets/ai-hyz/MemoryAgentBench",
+        "license": "Apache-2.0"
       }
     }
   }

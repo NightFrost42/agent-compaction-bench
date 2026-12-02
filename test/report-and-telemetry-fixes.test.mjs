@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { selectB11GradedResponse } from '../lib/dataset-utils.mjs';
 import { computeParetoFrontier } from '../lib/metrics.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
@@ -14,12 +13,7 @@ import { summarizeBenchmarkRecords, summarizeResultsDir } from '../lib/summarize
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCHMARKS_ROOT = path.resolve(HERE, '..');
 
-test('Fix 1: B11 selectB11GradedResponse fallback + runTurn enableTools:false prevents tool loops', async () => {
-  assert.deepEqual(selectB11GradedResponse('Primary Answer', 'Secondary'), { text: 'Primary Answer', gradedTurn: 'r1' });
-  assert.deepEqual(selectB11GradedResponse('', 'Queen Arwa University'), { text: 'Queen Arwa University', gradedTurn: 'r2' });
-  assert.deepEqual(selectB11GradedResponse('   \n  ', 'Fallback answer'), { text: 'Fallback answer', gradedTurn: 'r2' });
-  assert.deepEqual(selectB11GradedResponse('', ''), { text: '', gradedTurn: 'r1' });
-
+test('Fix 1: runTurn enableTools:false prevents tool loops during finalization', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-fix1-'));
   const prevEnv = process.env.ACB_FIX1_KEY;
   process.env.ACB_FIX1_KEY = 'sk-fix1-mock-key';
@@ -42,10 +36,10 @@ test('Fix 1: B11 selectB11GradedResponse fallback + runTurn enableTools:false pr
         effectiveWindow: 100000,
         maxTokens: 2048,
         arms: [{ id: 'uncompressed', adapter: 'uncompressed' }],
-        manifest: { benchmarks: { B11: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+        manifest: { benchmarks: { B01: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
       },
-      benchId: 'B11',
-      taskId: '770',
+      benchId: 'B01',
+      taskId: '71315a70',
       modelSpec: {
         id: 'mock',
         model: 'mock-1',

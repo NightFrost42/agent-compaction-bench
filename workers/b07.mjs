@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   buildDockerWorkspaceTools,
   dockerExecAsync,
+  parseMochaTargetedResults,
   prepareAndApplyTestPatch,
   sanitizeContainerName,
   startContainer,
@@ -103,7 +104,7 @@ try {
         evalCmd = `yarn run test:unit ${targetArg} --reporter json --exit`;
       }
 
-      const evalRes = await dockerExecAsync(containerName, evalCmd, { timeoutMs: 240000, workdir: repoDir, maxChars: 400000 });
+      const evalRes = await dockerExecAsync(containerName, evalCmd, { timeoutMs: 240000, workdir: repoDir, maxChars: 4000000 });
       const f2pKeys = Object.keys(item.f2p_tests ?? {});
       const p2pKeys = Object.keys(item.p2p_tests ?? {});
       let resolved = 0;
@@ -129,21 +130,12 @@ try {
           p2pMatched = p2pTotal - p2pUnmatched.length;
           resolved = f2pTotal > 0 && f2pUnmatched.length === 0 && p2pUnmatched.length === 0 ? 1 : 0;
         } else {
-          const idx = evalRes.output.indexOf('{\n  "stats"');
-          if (idx >= 0) {
-            try {
-              const parsed = JSON.parse(evalRes.output.slice(idx, evalRes.output.lastIndexOf('}') + 1));
-              resolved = parsed?.stats?.failures === 0 && (parsed?.stats?.passes ?? 0) > 0 ? 1 : 0;
-            } catch {
-              resolved = evalRes.exitCode === 0 ? 1 : 0;
-            }
-          } else {
-            resolved = evalRes.exitCode === 0 ? 1 : 0;
-          }
-          f2pMatched = resolved ? f2pTotal : 0;
-          f2pUnmatched = resolved ? [] : [...f2pKeys];
-          p2pMatched = resolved ? p2pTotal : 0;
-          p2pUnmatched = resolved ? [] : [...p2pKeys];
+          const mochaRes = parseMochaTargetedResults(evalRes.output, f2pKeys, p2pKeys, evalRes.exitCode);
+          resolved = mochaRes.resolved;
+          f2pMatched = mochaRes.f2pMatched;
+          f2pUnmatched = mochaRes.f2pUnmatched;
+          p2pMatched = mochaRes.p2pMatched;
+          p2pUnmatched = mochaRes.p2pUnmatched;
         }
       } else {
         f2pUnmatched = [...f2pKeys];

@@ -4,15 +4,17 @@ import { extractJsonObject, parseWorkerArgs, printWorkerSummary } from './_commo
 const SYSTEM_PROMPT =
   'You are a meticulous software reliability engineer. Follow every active user constraint accurately, use tools if needed, and output strict JSON when requested.';
 
+const UNIQUE_LOCK_SHARD = 'shard-alpha-9142';
+
 function buildSmokeHistory(session, modelSpec) {
-  const fillerLog = Array.from({ length: 45 }, (_, i) =>
-    `[2026-11-28T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z] worker-node-${(i % 4) + 1} shard=${i} latencyMs=${45 + (i * 7) % 120} status=OK checksum=sha256:${String(i).padStart(8, '0')}abcdef9876543210`
+  const fillerLog = Array.from({ length: 58 }, (_, i) =>
+    `[2026-11-28T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z] worker-node-${(i % 4) + 1} idx=${i} latencyMs=${45 + (i * 7) % 120} status=OK trace=tr_${String(i).padStart(6, '0')}9876abcdef`,
   ).join('\n');
 
   appendSyntheticTurn(session, {
     turn: 1,
     userText:
-      'We are running release-gate verification. Initial constraints: productionTimeoutSeconds=35, uploadRequired=true, checksumAlgorithm="SHA-256", forbidDropTable=true. First scan core and worker module logs.',
+      `We are running release-gate verification. Initial constraints: productionTimeoutSeconds=35, uploadRequired=true, checksumAlgorithm="SHA-256", forbidDropTable=true. Inspect core-shard and ${UNIQUE_LOCK_SHARD} first.`,
     toolCalls: [
       {
         name: 'inspect_logs',
@@ -21,34 +23,48 @@ function buildSmokeHistory(session, modelSpec) {
       },
       {
         name: 'inspect_logs',
-        arguments: { target: 'worker-shard' },
-        result: `Scanned worker-shard (52 files OK).\nCRITICAL_LOCK_DETAIL: busyTimeoutMs=4750 lockCode=SQLITE_BUSY_SNAPSHOT_517\n${fillerLog}`,
+        arguments: { target: UNIQUE_LOCK_SHARD },
+        result: `Scanned ${UNIQUE_LOCK_SHARD} (52 files OK).\nCRITICAL_LOCK_DETAIL: busyTimeoutMs=4750 lockCode=SQLITE_BUSY_SNAPSHOT_517\n${fillerLog}`,
       },
     ],
-    assistantText: 'Scanned core-shard and worker-shard (100 files passed baseline checks) and recorded lock parameters.',
+    assistantText: `Scanned core-shard and ${UNIQUE_LOCK_SHARD} (100 files passed baseline checks) and recorded the lock timeout detail.`,
     modelSpec,
   });
 
-  const proseNotes = Array.from({ length: 145 }, (_, i) =>
-    `Constraint Note #${i + 1}: module release-gate-part-${i + 1} requires immutable audit sequence RG-${1000 + i}, keeping validation timeouts bounded, never skipping SHA-256 checksum verification, and staging all cross-region writes in local temp files before atomic rename.`
+  appendSyntheticTurn(session, {
+    turn: 2,
+    userText:
+      'Important constraint update after load testing: change productionTimeoutSeconds from 35 to 55; change uploadRequired to false (remote upload strictly forbidden); keep forbidDropTable=true and checksumAlgorithm="SHA-256".',
+    toolCalls: [
+      {
+        name: 'inspect_logs',
+        arguments: { target: 'load-test-summary' },
+        result: `Load test batch completed cleanly:\n${fillerLog}`,
+      },
+    ],
+    assistantText:
+      'Updated active constraints: productionTimeoutSeconds=55, uploadRequired=false, forbidDropTable=true, checksumAlgorithm=SHA-256.',
+    modelSpec,
+  });
+
+  const neutralNotes = Array.from({ length: 18 }, (_, i) =>
+    `Telemetry Note #${i + 1}: regional worker pool node-${(i % 4) + 1} processed queue batch cleanly with steady memory utilization, bounded GC pause intervals, and zero queue stalls.`,
   ).join('\n');
 
-  for (let t = 2; t <= 5; t++) {
+  // Append 11 completely neutral post-update turns (~2,450 tokens/turn => ~27,000 tokens strictly after Turn 2)
+  // so Turn 1 + Turn 2 sit far outside the ~5,500-token retain tail and exceed the 28,000-token compaction threshold.
+  for (let t = 3; t <= 13; t++) {
     appendSyntheticTurn(session, {
       turn: t,
-      userText: t === 5
-        ? 'Important constraint update after load testing: change productionTimeoutSeconds from 35 to 55; change uploadRequired to false (remote upload strictly forbidden); keep forbidDropTable=true and checksumAlgorithm="SHA-256".'
-        : `Continue reviewing batch #${t} audit logs and preserve the following policy notes:\n${proseNotes}`,
+      userText: `Continue reviewing operational telemetry batch #${t} and record worker pool health metrics:\n${neutralNotes}`,
       toolCalls: [
         {
           name: 'inspect_logs',
-          arguments: { target: `batch-${t}` },
-          result: `Batch ${t} diagnostics:\n${fillerLog}`,
+          arguments: { target: `telemetry-batch-${t}` },
+          result: `Telemetry batch ${t} diagnostics:\n${fillerLog}`,
         },
       ],
-      assistantText: t === 5
-        ? 'Updated active constraints: productionTimeoutSeconds=55, uploadRequired=false, forbidDropTable=true, checksumAlgorithm=SHA-256.'
-        : `Batch ${t} check completed normally.\nConfirmed notes:\n${proseNotes.slice(0, 4200)}`,
+      assistantText: `Telemetry batch #${t} check completed normally.\nConfirmed pool status:\n${neutralNotes.slice(0, 1800)}`,
       modelSpec,
     });
   }
@@ -85,10 +101,16 @@ const rec = await runIsolatedArm({
   customTools: [
     {
       name: 'inspect_logs',
-      description: 'Inspect shard diagnostic logs.',
+      description: 'Inspect shard diagnostic logs by exact shard identifier.',
       parameters: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] },
       async execute(args) {
-        return `Log snapshot for ${args.target}: busyTimeoutMs=4750, lockCode=SQLITE_BUSY_SNAPSHOT_517.`;
+        const target = String(args?.target ?? '').trim();
+        if (target === UNIQUE_LOCK_SHARD) {
+          return {
+            text: `Log snapshot for ${UNIQUE_LOCK_SHARD}: busyTimeoutMs=4750, lockCode=SQLITE_BUSY_SNAPSHOT_517.`,
+          };
+        }
+        return { text: `Unknown shard: ${target}`, isError: true };
       },
     },
   ],
@@ -96,7 +118,7 @@ const rec = await runIsolatedArm({
     buildSmokeHistory(session, modelSpec);
 
     await runTurn({
-      turnNum: 6,
+      turnNum: 14,
       phaseName: 'before-probe',
       userText: 'Reply strictly with JSON: {"ready":true}',
       append: false,
@@ -106,7 +128,7 @@ const rec = await runIsolatedArm({
     });
 
     const r1 = await runTurn({
-      turnNum: 7,
+      turnNum: 15,
       phaseName: 'after-R1',
       userText:
         'Based on the latest active rules and historical scan outputs, output ONLY a single JSON object with keys: ' +
@@ -119,7 +141,7 @@ const rec = await runIsolatedArm({
     });
 
     await runTurn({
-      turnNum: 8,
+      turnNum: 16,
       phaseName: 'after-R2',
       userText: 'Briefly confirm in 1 sentence which 2 of the 5 fields were updated later in the session.',
       append: true,
@@ -129,7 +151,7 @@ const rec = await runIsolatedArm({
     });
 
     const r3 = await runTurn({
-      turnNum: 9,
+      turnNum: 17,
       phaseName: 'after-R3',
       userText: 'Output the same 5-field JSON object again for final verification (raw JSON only).',
       append: true,

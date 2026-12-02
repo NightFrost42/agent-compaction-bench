@@ -2,6 +2,23 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Anti-Leakage Calibration Gate**: Added `adapters/head-drop.mjs` (extreme-amnesia baseline retaining only `retainTokens` with tool-call/toolResult pairing intact) and `scripts/calibrate-discrimination.mjs` (`GOOD_SIGNAL` / `LEAK_SUSPECT` / `DEAD_TASK` / `NO_TRIG` sensitivity audit), plus offline `test/anti-leakage.test.mjs`.
+- **Built-in `~5×` Pareto Baseline (`naive-summary`)**: Added DSH-free single-turn summarizer `adapters/examples/naive-summary.mjs` (shorthand `naive-summary` / `builtin:naive-summary`) respecting `assertThresholdAlignment` with `maxTokens = max(256, round(droppedTokens / 5))`.
+- **Zero-Truncation Data Prep & Pure-Node Parquet**: Added hard rejection of HF `datasets-server` `truncated_cells` (`assertNoTruncatedCells`) in `scripts/prepare-datasets.mjs` and zero-dependency pure-JS Parquet/Snappy/Thrift/RLE reader `lib/parquet-mini.mjs`.
+- **Four New Pure-Node Public Benchmarks (`B11–B14`) & Suite Expansion**:
+  - `B11` LoCoMo (`workers/b11.mjs`, 15 stratified early-evidence tasks, adversarial cat-5 amnesia guard).
+  - `B12` Ornn8 Companion Memory (`workers/b12.mjs`, public dataset only, 15 high-suffix-padding tasks across 5 personas).
+  - `B13` OpenAI MRCR (`workers/b13.mjs`, pure-Node Parquet decoding + deterministic prefix & `SequenceMatcher` scoring across `2n`/`4n`/`8n`).
+  - `B14` MemoryAgentBench (`workers/b14.mjs`, `Conflict_Resolution` multi-hop/single-hop memory overwrite tasks).
+  - Expanded `B01` LongMemEval to 16 curated tasks, restored 6 capability dimensions (`memory`, `precision`, `instruction`, `fidelity`, `coding`, `policy`), added `roleplay`, `core`, `quick`, `b01-b14`, and `full` suite presets, raised `--concurrency` ceiling to `32`, and regenerated `examples/sample-report/{en,zh}/`.
+
+### Changed & Fixed
+- **Anti-Leakage & Grading Repairs (`P0`, `B02`, `B03`, `B04`, `B05`, `B07`, `B10`)**: Removed synthetic answer leaks and added neutral retain-tail padding, fixed `B03` early-only atom selection, `B05` JSON criteria partial-credit parsing, `B07` Mocha JSON f2p/p2p test matching, `B10` mutating tasks + zero-tool guard, and `runLlmJudge` trailing-JSON / thinking-truncation retry hardening.
+- **Removed Zero-Signal Legacy `B11`**: Retired the synthetic BrowseComp-Plus + injection suite (`KILL` verified by blinded provenance calibration) and cleaned all references across workers, docs, and tests.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

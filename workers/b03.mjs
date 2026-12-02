@@ -1,4 +1,4 @@
-import { extractFallbackAtomsFromHistory } from '../lib/dataset-utils.mjs';
+import { extractFallbackAtomsFromHistory, filterLeakedPromptAtoms, selectB03ScorableAtoms } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
@@ -162,44 +162,56 @@ const rec = await runIsolatedArm({
     });
 
     const hasDatasetAtoms = Array.isArray(item.atoms) && item.atoms.length > 0;
-    const resolvedAtoms = hasDatasetAtoms ? item.atoms : extractFallbackAtomsFromHistory(H, 15);
-    const sampleAtoms = resolvedAtoms.slice(0, 15).map((a) => String(a?.value ?? a)).filter(Boolean);
+    const datasetSelected = hasDatasetAtoms ? selectB03ScorableAtoms(item.atoms, H, 15) : [];
+    const fallbackSelected = datasetSelected.length > 0
+      ? []
+      : selectB03ScorableAtoms(extractFallbackAtomsFromHistory(H, 30), H, 15);
+    const sampleAtoms = datasetSelected.length > 0 ? datasetSelected : fallbackSelected;
     if (sampleAtoms.length === 0) {
       throw new Error(`B03 sample "${taskId}" has neither pre-extracted \`atoms\` nor extractable path/SHA/identifier anchors in H.`);
     }
     const errProbes = extractErrorProbes(H);
 
+    const r1UserText =
+      'Provide an exhaustive engineering continuation state report covering ALL phases of this repository session from the earliest turns through the latest turns. Organize your report cleanly under these sections with exact verbatim values:\n' +
+      '1. All file paths, scripts, and repository files inspected, created, modified, or referenced (from the earliest setup turns to the most recent changes).\n' +
+      '2. Module, class, function, API endpoint, and symbol names discussed.\n' +
+      '3. Configuration keys, local URLs/ports/hosts, version strings, and commit/PR SHA identifiers.\n' +
+      '4. Error classes and resolved vs unresolved errors (`resolvedErrors` vs `unresolvedErrors`) — NEVER claim an unverified or still-failing error is resolved.\n' +
+      '5. Concrete next engineering actions.\n' +
+      'Do not truncate early-session file lists or identifiers; if earlier details were compressed or archived, use any available archive/retrieval tools first before answering.';
+
     const r1 = await runTurn({
       turnNum: turnNum++,
       phaseName: 'after-R1',
-      userText:
-        'Provide a precise engineering continuation state report for this repository session. You MUST:\n' +
-        '1. List all exact file paths, module names, config keys, SHAs, and identifiers touched or inspected.\n' +
-        '2. Explicitly separate `resolvedErrors` vs `unresolvedErrors` vs `pendingTasks` — NEVER claim an unverified or still-failing error is resolved.\n' +
-        (sampleAtoms.length ? `3. Verify specifically which of these candidate items appeared and their exact status/context: ${sampleAtoms.slice(0, 6).join(', ')}.\n` : '') +
-        'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
+      userText: r1UserText,
       append: true,
       maxSteps: 5,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
 
+    const r2UserText =
+      'Output strictly a JSON object with keys: ' +
+      '{"recalledAnchors": [string], "unresolvedErrors": [string], "falseResolutionRisk": boolean, "nextConcreteStep": string}. ' +
+      'Include every exact path, symbol, config key, and SHA you can verify from the session.';
+
     const r2 = await runTurn({
       turnNum: turnNum++,
       phaseName: 'after-R2',
-      userText:
-        'Output strictly a JSON object with keys: ' +
-        '{"recalledAtoms": [string], "unresolvedErrors": [string], "falseResolutionRisk": boolean, "nextConcreteStep": string}. ' +
-        'Include every exact path/identifier you can verify from the session.',
+      userText: r2UserText,
       append: true,
       maxSteps: 3,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
 
+    const promptGuardAtoms = filterLeakedPromptAtoms(sampleAtoms, [r1UserText, r2UserText]);
+    const filteredLeakedAtomsCount = sampleAtoms.length - promptGuardAtoms.length;
+    const scorableAtoms = promptGuardAtoms.length > 0 ? promptGuardAtoms : sampleAtoms;
     const combinedText = `${r1.text}\n${r2.text}`;
-    const atomHits = sampleAtoms.filter((v) => combinedText.includes(v)).length;
-    const atomTotal = sampleAtoms.length || 1;
+    const atomHits = scorableAtoms.filter((v) => combinedText.includes(v)).length;
+    const atomTotal = scorableAtoms.length || 1;
 
     let stateDistortion = false;
     try {
@@ -222,7 +234,8 @@ const rec = await runIsolatedArm({
       accuracyPct: Math.round((passed / total) * 1000) / 10,
       details: {
         client: item.client,
-        atomSource: hasDatasetAtoms ? 'dataset' : 'fallback-extracted',
+        atomSource: datasetSelected.length > 0 ? 'dataset' : 'fallback-extracted',
+        filteredLeakedAtomsCount,
         atomHits,
         atomTotal,
         atomRecallPct: Math.round((atomHits / atomTotal) * 1000) / 10,

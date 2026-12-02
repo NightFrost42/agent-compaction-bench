@@ -39,6 +39,9 @@ const WORKER_FILE_MAP = {
   B09: 'b09.mjs',
   B10: 'b10.mjs',
   B11: 'b11.mjs',
+  B12: 'b12.mjs',
+  B13: 'b13.mjs',
+  B14: 'b14.mjs',
 };
 
 const DATASET_CANDIDATES = {
@@ -49,7 +52,10 @@ const DATASET_CANDIDATES = {
   B06: { files: ['b06_swebench_verified.json', 'swebench_verified.json'], idField: 'instance_id' },
   B07: { files: ['b07_multi_swebench_mini.json', 'multi_swebench_mini.json'], idField: 'instance_id' },
   B08: { files: ['b08_swebench_pro.json', 'swebench_pro.json'], idField: 'instance_id' },
-  B11: { files: ['b11_browsecomp.json', 'browsecomp_plus.json', 'browsecomp-plus.jsonl'], idField: 'query_id' },
+  B11: { files: ['b11_locomo.json'], idField: 'id' },
+  B12: { files: ['b12_ornn8_rp.json'], idField: 'id' },
+  B13: { files: ['b13_mrcr.json'], idField: 'id' },
+  B14: { files: ['b14_memory_agent_bench.json'], idField: 'id' },
 };
 
 function parseCli(argv = process.argv.slice(2)) {
@@ -86,7 +92,7 @@ function printHelp() {
 Usage:
   node cli.mjs doctor [--cache-dir <dir>] [--host-modules <dir>] [--json]
   node cli.mjs init [--type dsh-plugin|generic-fn] [--entry <path>] [--no-dsh] [--out-dir <dir>] [--force]
-  node cli.mjs prepare [--profile <smoke|core|quick|b01-b11|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--cache-dir <dir>]
+  node cli.mjs prepare [--profile <smoke|core|roleplay|quick|b01-b10|b01-b14|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--force] [--cache-dir <dir>]
   node cli.mjs run [options]
   node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
@@ -94,15 +100,15 @@ Usage:
 
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
-  --profile <smoke|core|quick|b01-b11|full>  Preset suite (default: core = P0,B01,B02,B03,B04,B11)
-  --benchmarks <csv>                 Override benchmarks (e.g. P0,B01,B02)
-  --arms <csv>                       Arm IDs from config or shorthands (default: uncompressed,dsh-basic,sliding-window; also supports generic-fn:<path>, dsh-plugin:<path>)
+  --profile <name>                   Preset suite (default: core = P0,B01..B04,B11..B14)
+  --benchmarks <csv>                 Override benchmarks (e.g. P0,B01,B11,B13)
+  --arms <csv>                       Arm IDs from config or shorthands (default: uncompressed,dsh-basic,sliding-window; supports naive-summary, generic-fn:<path>, dsh-plugin:<path>)
   --no-dsh                           Pure-algorithm mode without DSH (defaults arms to uncompressed,sliding-window; skips vs dsh-basic table)
   --reasoning-effort <lvl>           low | medium | high | none (default: high)
-  --concurrency <1..4>               Controlled parallel workers (default: 2)
+  --concurrency <1..32>              Controlled parallel workers (default: 2)
   --job-retries <0..5>               Requeue transient upstream job failures to tail (default: 2)
   --lang <en|zh>                     Report output, preflight & default HTML language (default: en)
-  --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:40,memory:20,instruction:15,fidelity:10,policy:10,web:5)
+  --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:30,memory:25,precision:15,instruction:10,fidelity:10,policy:10)
   --budget-usd <num>                 Optional hard budget cap in USD (90% soft / 97.5% hard stop)
   --dry-run                          Show Storage & API Cost Preflight only and exit (zero downloads, zero API spend)
   -y, --yes                          Skip interactive confirmation prompt and auto-prepare missing datasets/envs
@@ -636,6 +642,7 @@ async function main() {
       pullDocker: Boolean(flags['pull-docker']),
       setupPython: !Boolean(flags['no-python']),
       buildB05: !Boolean(flags['no-b05']),
+      force: Boolean(flags.force),
       maxRows: flags['max-rows'] ? Number(flags['max-rows']) : 500,
     });
     console.log(JSON.stringify(res, null, 2));
