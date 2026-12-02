@@ -13,12 +13,15 @@ import {
   renderParetoScatterSvg,
   sanitizeModelSlug,
 } from '../lib/charts.mjs';
+import { DshPluginAdapter } from '../adapters/dsh-plugin.mjs';
 import { loadCuratedManifest } from '../lib/config.mjs';
+import { sanitizeContainerName } from '../lib/docker-agent.mjs';
 import {
   MIN_FRONTIER_QUALITY_PCT,
   computeHeadToHeadVsBaseline,
   computeParetoFrontier,
 } from '../lib/metrics.mjs';
+import { createOpenAiWire } from '../lib/openai-wire.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
@@ -868,4 +871,73 @@ test('Audit regression: paired Cost/E2E deltas + full Total USD, survivor-free m
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+test('JIT A/B harness fixes: sanitizeContainerName collision-free, x-acb-wire-phase overrides wire phase & is stripped, DshPluginAdapter emits step/end & reads sessionMemory.status', async () => {
+  // 1) sanitizeContainerName keeps <= 58 chars and avoids tail truncation collisions
+  const jitName = sanitizeContainerName('acb-b05-env-wal-recovery-ordering-mock-long-model-name-plugin-arm-jit-aaa111');
+  const offName = sanitizeContainerName('acb-b05-env-wal-recovery-ordering-mock-long-model-name-plugin-arm-off-bbb222');
+  assert.ok(jitName.length <= 58 && offName.length <= 58);
+  assert.notEqual(jitName, offName);
+  assert.equal(sanitizeContainerName('acb-short-name'), 'acb-short-name');
+
+  // 2) x-acb-wire-phase header overrides currentPhase to 'compaction' and is stripped from upstream request
+  let seenHeaders = null;
+  const wire = createOpenAiWire({
+    benchId: 'B05',
+    taskId: 'wal-recovery-ordering',
+    modelSpec: { id: 'ds', model: 'mock/model-chat', baseUrl: 'https://mock.local/v1', apiKeyEnv: 'K', pricing: null },
+    armName: 'plugin-arm-jit',
+    apiKey: 'sk-test-123456',
+    fetchImpl: async (_url, init) => {
+      seenHeaders = init.headers;
+      return new Response(
+        JSON.stringify({
+          model: 'mock/model-chat',
+          choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 100, completion_tokens: 10 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  wire.setPhase('after-R1');
+  await wire.dispatch({
+    method: 'POST',
+    url: '/chat/completions',
+    headers: { 'content-type': 'application/json', 'x-acb-wire-phase': 'compaction' },
+    body: JSON.stringify({ model: 'mock/model-chat', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(wire.wireCalls.length, 1);
+  assert.equal(wire.wireCalls[0].phase, 'compaction');
+  assert.equal('x-acb-wire-phase' in seenHeaders, false);
+  wire.close();
+
+  // 3) DshPluginAdapter.afterStep emits both agent/post-step & session/event step/end, and extractDiagnostics reads sessionMemory.status
+  const adapter = new DshPluginAdapter({ id: 'mock-plug', adapter: 'dsh-plugin' });
+  const emitted = [];
+  adapter._emit = (ev, ...args) => emitted.push([ev, ...args]);
+  const mockSession = { id: 'sess-jit-1', surface: { nodes: [] } };
+  const mockAgent = { session: mockSession, options: {} };
+  await adapter.afterStep({ agentObj: () => mockAgent, session: mockSession, turnNum: 1, step: 7 });
+  assert.equal(emitted.length, 2);
+  assert.equal(emitted[0][0], 'agent/post-step');
+  assert.equal(emitted[1][0], 'session/event');
+  assert.deepEqual(emitted[1][1], mockSession);
+  assert.deepEqual(emitted[1][2], { type: 'step/end', data: { turn: 1, step: 7 } });
+
+  adapter.engine = {
+    sessionMemory: {
+      status: (sid) => ({ mode: 'jit', enabled: true, ready: true, callsUsed: 1, totalCallsUsed: 2, sid }),
+    },
+  };
+  const diag = await adapter.extractDiagnostics({ session: mockSession, peakMeterTokens: 100, compactionCount: 1 });
+  assert.deepEqual(diag.sessionMemory, {
+    mode: 'jit',
+    enabled: true,
+    ready: true,
+    callsUsed: 1,
+    totalCallsUsed: 2,
+    sid: 'sess-jit-1',
+  });
 });

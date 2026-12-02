@@ -835,10 +835,15 @@ export class DshPluginAdapter extends CompactionAdapter {
 
   async afterStep(ctx) {
     this._emit?.('agent/post-step', { agent: ctx.agentObj(), session: ctx.session });
+    this._emit?.('session/event', ctx.session, {
+      type: 'step/end',
+      data: { turn: ctx.turnNum ?? 0, step: ctx.step ?? 0 },
+    });
   }
 
   async afterTurn(ctx) {
-    this._emit?.('session/event', ctx.session, { type: 'turn/end', data: { turn: ctx.turnNum } });
+    this._emit?.('agent/post-step', { agent: ctx.agentObj(), session: ctx.session });
+    this._emit?.('session/event', ctx.session, { type: 'turn/end', data: { turn: ctx.turnNum ?? 0 } });
   }
 
   async beforeProbe(ctx) {
@@ -862,6 +867,14 @@ export class DshPluginAdapter extends CompactionAdapter {
 
   async extractDiagnostics(ctx) {
     const out = {};
+    if (typeof this.engine?.sessionMemory?.status === 'function') {
+      try {
+        const sm = this.engine.sessionMemory.status(ctx.session?.id);
+        if (sm && typeof sm === 'object') {
+          out.sessionMemory = sm;
+        }
+      } catch {}
+    }
     const auditRejectDir = `${this.scratchDir}/audit-reject`;
     if (fs.existsSync(auditRejectDir)) {
       out.auditRejectCount = fs.readdirSync(auditRejectDir).filter((f) => f.endsWith('.json') || f.endsWith('.txt')).length;
