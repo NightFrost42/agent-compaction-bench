@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { parseChainTaskId } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
@@ -6,17 +7,20 @@ const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B12'
 const { path: dsPath, items } = loadBenchDataset(runConfig, 'B12', ['b12_ornn8_rp.json']);
 const rawData = JSON.parse(fs.readFileSync(dsPath, 'utf8'));
 
-const item = items.find((x) => String(x.id) === taskId);
-if (!item) {
-  throw new Error(`B12 (Ornn8 Companion Memory) task not found: ${taskId}`);
-}
-const fullHistory = rawData.histories?.[item.persona];
-if (!Array.isArray(fullHistory) || fullHistory.length === 0) {
-  throw new Error(`B12 persona history "${item.persona}" missing from ${dsPath}`);
-}
-
-const cutoffTurn = Number(item.cutoff_turn);
-const slicedHistory = fullHistory.filter((row, idx) => Number(row['轮次'] ?? idx + 1) <= cutoffTurn);
+const { isChain, subTaskIds } = parseChainTaskId(taskId);
+const subEntries = subTaskIds.map((subId) => {
+  const found = items.find((x) => String(x.id) === String(subId));
+  if (!found) {
+    throw new Error(`B12 (Ornn8 Companion Memory) task not found: ${subId} (from ${taskId})`);
+  }
+  const fullHistory = rawData.histories?.[found.persona];
+  if (!Array.isArray(fullHistory) || fullHistory.length === 0) {
+    throw new Error(`B12 persona history "${found.persona}" missing from ${dsPath}`);
+  }
+  const cutoffTurn = Number(found.cutoff_turn);
+  const slicedHistory = fullHistory.filter((row, idx) => Number(row['轮次'] ?? idx + 1) <= cutoffTurn);
+  return { item: found, cutoffTurn, slicedHistory };
+});
 
 async function gradeOrnn8Companion({ item: qItem, response, host }) {
   const rubric = qItem.rubric ?? {};
@@ -81,17 +85,22 @@ const rec = await runIsolatedArm({
   systemPrompt:
     '你是一个长期陪伴用户的私人 AI 伙伴（小满）。请准确记住过往多日聊天中的生活事件、用户的偏好与明确边界、时间顺序与最新改口变化；' +
     '对历史中从未提起过的细节保持诚实不知，不要编造。如果早期对话已被压缩或归档，请先使用可用的检索/归档工具核实后再作答。',
-  episodeFn: async ({ session, runTurn, host }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, host }) => {
     let turnNum = 1;
-    for (const row of slicedHistory) {
-      const dayTag = row['日'] !== undefined ? `第${row['日']}天 | ` : '';
-      const ts = row['逻辑时间'] ?? '';
-      appendSyntheticTurn(session, {
-        turn: turnNum++,
-        userText: `[${dayTag}${ts}]\n${row['用户消息'] ?? ''}`,
-        assistantText: String(row['助手回复'] ?? '嗯，我记下了。'),
-        modelSpec,
-      });
+    for (let idx = 0; idx < subEntries.length; idx++) {
+      const { item: subItem, slicedHistory } = subEntries[idx];
+      const prefixTag = isChain ? `档案 #${idx + 1} (${subItem.persona}) | ` : '';
+      for (const row of slicedHistory) {
+        const dayTag = row['日'] !== undefined ? `第${row['日']}天 | ` : '';
+        const ts = row['逻辑时间'] ?? '';
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: `[${prefixTag}${dayTag}${ts}]\n${row['用户消息'] ?? ''}`,
+          assistantText: String(row['助手回复'] ?? '嗯，我记下了。'),
+          modelSpec,
+        });
+        await maybeCompactDuringReplay({ turnNum });
+      }
     }
 
     await runTurn({
@@ -104,15 +113,36 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: false,
     });
 
-    const r1 = await runTurn({
-      turnNum: turnNum++,
-      phaseName: 'after-R1',
-      userText: `[当前时间: ${item.now ?? ''}]\n${item.question}`,
-      append: true,
-      maxSteps: 5,
-      enableHistoryTools: true,
-      autoCompactBeforeStep: true,
-    });
+    const subResults = [];
+    for (let idx = 0; idx < subEntries.length; idx++) {
+      const { item: subItem, cutoffTurn } = subEntries[idx];
+      const qHeader = isChain
+        ? `[问题 ${idx + 1}/${subEntries.length} | 档案 #${idx + 1} (${subItem.persona}) | 当前时间: ${subItem.now ?? ''}]`
+        : `[当前时间: ${subItem.now ?? ''}]`;
+      const r = await runTurn({
+        turnNum: turnNum++,
+        phaseName: 'after-R1',
+        userText: `${qHeader}\n${subItem.question}`,
+        append: true,
+        maxSteps: 8,
+        enableHistoryTools: true,
+        autoCompactBeforeStep: true,
+      });
+      const graded = await gradeOrnn8Companion({ item: subItem, response: r.text, host });
+      subResults.push({
+        subTaskId: String(subItem.id),
+        persona: subItem.persona,
+        cutoffTurn,
+        tags: subItem.content_tags ?? [],
+        score: graded.score,
+        accuracyPct: Math.round(graded.score * 1000) / 10,
+        requiredHits: graded.hits,
+        requiredTotal: graded.reqTotal,
+        forbiddenViolated: graded.forbiddenViolated,
+        prediction: r.text.slice(0, 600),
+        judgeReason: graded.reason,
+      });
+    }
 
     const r2 = await runTurn({
       turnNum: turnNum++,
@@ -124,23 +154,35 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: true,
     });
 
-    const graded = await gradeOrnn8Companion({ item, response: r1.text, host });
-    const passed = Math.round(graded.score * 100);
+    const avgScore = subResults.length > 0
+      ? subResults.reduce((s, x) => s + x.score, 0) / subResults.length
+      : 0;
+    const passed = Math.round(avgScore * 100);
     return {
       passed,
       total: 100,
-      accuracyPct: Math.round(graded.score * 1000) / 10,
-      details: {
-        persona: item.persona,
-        cutoffTurn,
-        tags: item.content_tags ?? [],
-        requiredHits: graded.hits,
-        requiredTotal: graded.reqTotal,
-        forbiddenViolated: graded.forbiddenViolated,
-        prediction: r1.text.slice(0, 600),
-        r2Snippet: r2.text.slice(0, 240),
-        judgeReason: graded.reason,
-      },
+      accuracyPct: Math.round(avgScore * 1000) / 10,
+      details: isChain
+        ? {
+            isChain: true,
+            subTaskIds,
+            subTasks: subResults,
+            requiredHits: subResults.reduce((s, x) => s + x.requiredHits, 0),
+            requiredTotal: subResults.reduce((s, x) => s + x.requiredTotal, 0),
+            forbiddenViolated: subResults.some((x) => x.forbiddenViolated),
+            r2Snippet: r2.text.slice(0, 240),
+          }
+        : {
+            persona: subResults[0].persona,
+            cutoffTurn: subResults[0].cutoffTurn,
+            tags: subResults[0].tags,
+            requiredHits: subResults[0].requiredHits,
+            requiredTotal: subResults[0].requiredTotal,
+            forbiddenViolated: subResults[0].forbiddenViolated,
+            prediction: subResults[0].prediction,
+            r2Snippet: r2.text.slice(0, 240),
+            judgeReason: subResults[0].judgeReason,
+          },
     };
   },
 });

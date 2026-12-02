@@ -111,10 +111,17 @@ export async function compact({
   const retained = retainedGroups.flat();
   const droppedTokens = dropped.reduce((acc, m) => acc + msgTok(m), 0);
   const targetRatio = Number(config.targetRatio) > 1 ? Number(config.targetRatio) : 5;
-  const summaryMaxTokens = Math.max(256, Math.round(droppedTokens / targetRatio));
+  const targetSummaryTokens = Math.max(256, Math.round(droppedTokens / targetRatio));
+  const apiMaxTokens = Math.max(4096, targetSummaryTokens * 3);
+  const reasoningEffort = config.reasoningEffort ?? 'low';
 
   const transcript = buildTranscriptText(dropped);
-  const promptMessages = [
+  const baseUserPrompt =
+    'Summarize the following earlier conversation turns faithfully and concisely. ' +
+    'Preserve key facts, constraints, decisions, identifiers, and open tasks. ' +
+    `Keep your summary concise (~${targetSummaryTokens} tokens, roughly 1/${targetRatio} of the original history).\n\n` +
+    `<earlier_history>\n${transcript}\n</earlier_history>`;
+  const makePromptMessages = (userText) => ([
     {
       role: 'system',
       content: [
@@ -126,28 +133,51 @@ export async function compact({
     },
     {
       role: 'user',
-      content: [
-        {
-          type: 'text',
-          text:
-            'Summarize the following earlier conversation turns faithfully and concisely. ' +
-            'Preserve key facts, constraints, decisions, identifiers, and open tasks.\n\n' +
-            `<earlier_history>\n${transcript}\n</earlier_history>`,
-        },
-      ],
+      content: [{ type: 'text', text: userText }],
     },
-  ];
+  ]);
+
+  const isTruncated = (resp) => {
+    const r = resp?.finishReason;
+    const s = typeof r === 'string' ? r : String(r?.reason ?? r?.kind ?? '');
+    return /length|max[-_]?tokens/i.test(s);
+  };
 
   let summaryText = '';
+  let usedMaxTokens = apiMaxTokens;
   if (typeof callModel === 'function') {
-    const resp = await callModel({
-      messages: promptMessages,
-      maxTokens: summaryMaxTokens,
-      temperature: 0,
-      reasoningEffort: config.reasoningEffort ?? 'low',
-      signal,
-    });
-    summaryText = String(resp?.text ?? '').trim();
+    let needsRetry = false;
+    try {
+      const resp = await callModel({
+        messages: makePromptMessages(baseUserPrompt),
+        maxTokens: apiMaxTokens,
+        temperature: 0,
+        reasoningEffort,
+        signal,
+      });
+      summaryText = String(resp?.text ?? '').trim();
+      needsRetry = !summaryText || isTruncated(resp);
+    } catch (err) {
+      if (!/INCOMPLETE|max[-_]?tokens|length/i.test(String(err?.message ?? err))) {
+        throw err;
+      }
+      needsRetry = true;
+    }
+
+    if (needsRetry) {
+      usedMaxTokens = Math.max(apiMaxTokens * 2, 8192);
+      const retryPrompt =
+        `${baseUserPrompt}\n\nKeep internal reasoning minimal and output the concise summary directly (~${targetSummaryTokens} tokens).`;
+      const retryResp = await callModel({
+        messages: makePromptMessages(retryPrompt),
+        maxTokens: usedMaxTokens,
+        temperature: 0,
+        reasoningEffort,
+        signal,
+      });
+      const retryText = String(retryResp?.text ?? '').trim();
+      if (retryText) summaryText = retryText;
+    }
   } else if (typeof config.mockSummary === 'string') {
     summaryText = config.mockSummary.trim();
   } else {
@@ -175,7 +205,8 @@ export async function compact({
     messages: [...leadingSystem, ...summaryTurn, ...retained],
     compacted: true,
     droppedTokens,
-    summaryMaxTokens,
+    targetSummaryTokens,
+    summaryMaxTokens: usedMaxTokens,
     droppedCount: dropped.length,
     retainedCount: retained.length,
   };

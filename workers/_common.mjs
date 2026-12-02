@@ -82,22 +82,60 @@ export function loadBenchDataset(runConfig, benchId, candidateRelPaths) {
   );
 }
 
-function parseJudgeJson(txt) {
-  const candidates = String(txt ?? '').match(/\{[\s\S]*?\}/g) ?? [];
-  for (let i = candidates.length - 1; i >= 0; i--) {
+export function parseJudgeJson(txt) {
+  const raw = String(txt ?? '').trim();
+  if (!raw) return null;
+
+  const tryParseObject = (s) => {
     try {
-      const obj = JSON.parse(candidates[i]);
+      const obj = JSON.parse(s);
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
     } catch {}
+    return null;
+  };
+
+  const direct = tryParseObject(raw);
+  if (direct) return direct;
+
+  const fenced = [...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+  for (let i = fenced.length - 1; i >= 0; i--) {
+    const parsed = tryParseObject(fenced[i][1].trim());
+    if (parsed) return parsed;
   }
-  try {
-    const m = String(txt ?? '').match(/\{[\s\S]*\}/);
-    if (m) {
-      const obj = JSON.parse(m[0]);
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
+
+  // Extract outermost complete JSON objects using a string/escape-aware brace stack.
+  const openStack = [];
+  const validSpans = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
     }
-  } catch {}
-  return null;
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      openStack.push(i);
+    } else if (ch === '}' && openStack.length > 0) {
+      const start = openStack.pop();
+      const obj = tryParseObject(raw.slice(start, i + 1));
+      if (obj) validSpans.push({ start, end: i, obj });
+    }
+  }
+
+  if (validSpans.length === 0) return null;
+  const maximal = validSpans.filter(
+    (a) => !validSpans.some((b) => b.start <= a.start && b.end >= a.end && (b.start < a.start || b.end > a.end)),
+  );
+  return maximal.length > 0 ? maximal[maximal.length - 1].obj : null;
 }
 
 /**

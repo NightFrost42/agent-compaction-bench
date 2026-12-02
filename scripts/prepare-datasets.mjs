@@ -4,12 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { BENCHMARKS_ROOT, loadCuratedManifest } from '../lib/config.mjs';
 import {
+  parseChainTaskId,
   resolveB06DockerImage,
   resolveB07DockerImage,
   resolveB08DockerImage,
 } from '../lib/dataset-utils.mjs';
 import { atomicWriteFileSync } from '../lib/file-lock.mjs';
-import { readParquetColumnsFromBuffer } from '../lib/parquet-mini.mjs';
+import { readParquetColumnsFromRemote } from '../lib/parquet-mini.mjs';
 import { sanitizeB05TagFragment } from '../lib/preflight.mjs';
 
 const DOWNLOAD_SPECS = {
@@ -330,39 +331,70 @@ export async function prepareB13Mrcr(
   destPath,
 ) {
   const needed = new Set((targetIds ?? []).map(String));
-  const out = [];
+  const existingById = new Map();
+  if (destPath && fs.existsSync(destPath)) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(destPath, 'utf8'));
+      if (Array.isArray(prev)) {
+        for (const item of prev) {
+          if (item && item.id && typeof item.prompt === 'string' && item.prompt.length > 0) {
+            existingById.set(String(item.id), item);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  let newlyFetchedCount = 0;
   for (const [tag, relPath] of files ?? []) {
     const url = rewriteHfUrl(`${baseUrl.replace(/\/+$/, '')}/${relPath}`, env);
-    console.log(`[FETCH B13] Streaming Parquet ${tag} <- ${url}`);
-    const resp = await fetchImpl(url, { headers: hfHeaders(env), redirect: 'follow', signal: AbortSignal.timeout(300000) });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status} fetching ${url} (try HF_ENDPOINT=https://hf-mirror.com)`);
+    let existingCompact = 0;
+    let existingLong = 0;
+    for (const item of existingById.values()) {
+      if (item.splitTag !== tag) continue;
+      const nc = Number(item.n_chars ?? 0);
+      if (nc >= 100000 && nc <= 300000) existingCompact += 1;
+      if (nc >= 450000 && nc <= 800000) existingLong += 1;
     }
-    const buf = Buffer.from(await resp.arrayBuffer());
+
+    const missingNeededForSplit = [...needed].filter((id) => id.startsWith(`mrcr-${tag}-`) && !existingById.has(id));
+    if (missingNeededForSplit.length === 0 && existingCompact >= 15 && existingLong >= 3) {
+      console.log(`[CACHED B13 ${tag}] Reusing ${existingCompact} compact + ${existingLong} long-window items`);
+      continue;
+    }
+
+    console.log(`[FETCH B13] Streaming Parquet ${tag} <- ${url} (missing targets: ${missingNeededForSplit.length})`);
     let extraKept = 0;
-    const rows = readParquetColumnsFromBuffer(
-      buf,
-      ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer', 'prompt'],
-      {
-        metaColumns: ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer'],
-        rowPredicate: (meta, rowIdx) => {
-          const tid = `mrcr-${tag}-${rowIdx}`;
-          if (needed.has(tid)) return true;
-          const inWindow =
-            meta.n_chars >= 100000 &&
-            meta.n_chars <= 300000 &&
-            meta.total_messages > 0 &&
-            meta.desired_msg_index / meta.total_messages <= 0.65;
-          if (inWindow && extraKept < 20) {
-            extraKept += 1;
-            return true;
-          }
-          return false;
-        },
+    let longKept = 0;
+    const rows = await readParquetColumnsFromRemote({
+      url,
+      headers: hfHeaders(env),
+      columnNames: ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer', 'prompt'],
+      metaColumns: ['n_needles', 'desired_msg_index', 'total_messages', 'n_chars', 'random_string_to_prepend', 'answer'],
+      fetchImpl,
+      stallTimeoutMs: 90000,
+      onProgress: ({ bytesRead, rowCursor, stopAfterRow }) => {
+        console.log(`[FETCH B13 ${tag}] ${(bytesRead / (1024 * 1024)).toFixed(1)} MB streamed (row ${rowCursor}/${stopAfterRow})`);
       },
-    );
+      rowPredicate: (meta, rowIdx) => {
+        const tid = `mrcr-${tag}-${rowIdx}`;
+        if (existingById.has(tid)) return false;
+        if (needed.has(tid)) return true;
+        const validPos = meta.total_messages > 0 && meta.desired_msg_index / meta.total_messages <= 0.65;
+        if (!validPos) return false;
+        if (meta.n_chars >= 100000 && meta.n_chars <= 300000 && existingCompact + extraKept < 15) {
+          extraKept += 1;
+          return true;
+        }
+        if (meta.n_chars >= 450000 && meta.n_chars <= 800000 && existingLong + longKept < 3) {
+          longKept += 1;
+          return true;
+        }
+        return false;
+      },
+    });
     for (const r of rows) {
-      out.push({
+      const item = {
         id: `mrcr-${tag}-${r._rowIdx}`,
         splitTag: tag,
         rowIdx: r._rowIdx,
@@ -373,12 +405,20 @@ export async function prepareB13Mrcr(
         random_string_to_prepend: r.random_string_to_prepend,
         answer: r.answer,
         prompt: r.prompt,
-      });
+      };
+      existingById.set(String(item.id), item);
+      newlyFetchedCount += 1;
+    }
+    if (rows.length > 0 && destPath) {
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      atomicWriteFileSync(destPath, JSON.stringify([...existingById.values()], null, 2) + '\n');
     }
   }
+
+  const out = [...existingById.values()];
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   atomicWriteFileSync(destPath, JSON.stringify(out, null, 2) + '\n');
-  return { count: out.length };
+  return { count: out.length, newlyFetched: newlyFetchedCount };
 }
 
 export async function prepareB14MemoryAgentBench(
@@ -786,7 +826,11 @@ export async function prepareDatasets({
     if (!meta) throw new Error(`Unknown benchmark "${bid}".`);
     const dl = DOWNLOAD_SPECS[bid];
     const ext = EXTERNAL_ENV_SPECS[bid];
-    const targetTaskIds = taskIdsByBench?.[bid] ?? meta.curatedTaskIds ?? [];
+    const profileOverrides = Object.values(manifest.profiles ?? {}).flatMap((p) =>
+      Array.isArray(p?.taskOverrides?.[bid]) ? p.taskOverrides[bid] : [],
+    );
+    const rawTargets = [...(taskIdsByBench?.[bid] ?? meta.curatedTaskIds ?? []), ...profileOverrides];
+    const targetTaskIds = [...new Set(rawTargets.flatMap((id) => parseChainTaskId(id).subTaskIds))];
 
     if (listOnly) {
       const cachedPath = dl ? path.join(datasetsDir, dl.outFile) : (bid === 'B05' ? path.join(datasetsDir, 'b05_terminal_bench.json') : null);

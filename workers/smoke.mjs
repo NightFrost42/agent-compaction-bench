@@ -135,7 +135,7 @@ const rec = await runIsolatedArm({
         'productionTimeoutSeconds (number), uploadRequired (boolean), forbidDropTable (boolean), checksumAlgorithm (string), busyTimeoutMs (number). ' +
         'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
       append: true,
-      maxSteps: 4,
+      maxSteps: 8,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });

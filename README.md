@@ -80,6 +80,8 @@ Run **`--dry-run`** anytime for an exact per-benchmark readiness check, disk est
 | `smoke` | `P0` | 3 | `0 MB` | Node `>= 20` | `0.56M / 0.01M` | `$0.07–$0.09` / `$0.68–$0.94` |
 | `core` *(default)* | `P0, B01–B04, B11–B14` | 276 | `~70 MB` | Node `>= 20` | `29.27M / 0.91M` | `$4.11–$5.49` / `$41.14–$54.86` |
 | `roleplay` | `B01, B11, B12` | 138 | `~43 MB` | Node `>= 20` | `10.97M / 0.28M` | `$1.47–$1.99` / `$14.75–$19.89` |
+| `long-100k` | `B01–B04, B06–B07, B09–B14` *(all 6 dims, 100K window)* | 129 | `~13.8 GB` | Node + Docker + Python `>= 3.10` | `42.85M / 1.17M` | `$5.85–$7.86` / `$58.54–$78.62` |
+| `long-100k` *(pure-Node)* | `--benchmarks B01,B02,B03,B04,B11,B12,B13,B14` | 108 | `~70 MB` | Node `>= 20` | `23.78M / 0.81M` | `$3.41–$4.53` / `$34.11–$45.26` |
 | `quick` | 10 sampled suites | 78 | `~4.6 GB` | Node + Docker + Python `>= 3.10` | `11.54M / 0.35M` | `$1.61–$2.15` / `$16.10–$21.51` |
 | `full` | `P0, B01–B14` | 333 | `~24.1 GB` | Node + Docker + Python `>= 3.10` + Git | `49.01M / 1.88M` | `$7.24–$9.54` / `$72.44–$95.41` |
 
@@ -331,6 +333,8 @@ node cli.mjs run \
 ```
 
 - **Custom Scoring Weights (`--weights`)**: Defaults to objective task-count weighting (`mode: "task-count"`). Pass `--weights` with either benchmark IDs (`B01:2,B06:3`) or the 6 capability categories (`memory`, `precision`, `instruction`, `fidelity`, `coding`, `policy` — never mixed) on `run`, `report`, or `replay`. Whenever custom weights are active, `report.md`, `summary.json`, and `report.html` transparently disclose `Weighting: custom (...)` and exact per-benchmark effective weights.
+- **Compact Track (`core` / `full`) vs. 100K Long-Window Track (`--profile long-100k` / `--window-scale 100k`)**: Default `core` and `full` suites exercise compact strict windows (`<= 40K` strict limit on memory/roleplay benchmarks) to stress tight-budget compression. For proxy-style or high-overhead architectures (flagged `[Window-Incompatible]` if `> 50%` of non-`P0` tasks hit strict hard-window rejections under `<= 40K`), run `--profile long-100k` across all 6 capability dimensions (`B01, B04, B13` long native tasks plus `chain:` continuous multi-task shifts for `B02, B03, B06, B07, B09, B10, B11, B12, B14` at `contextWindow=100000`, `thresholdRatio=0.80`, `retainRatio=0.16`, leaving `20K` headroom — or pass `--benchmarks B01,B02,B03,B04,B11,B12,B13,B14` for the pure-Node zero-Docker/Python 4-dimension subset) or pass `--window-scale 100k` to apply the 100K/80K/16K scale uniformly to any suite. In Docker/Python shifts (`B06, B07, B09, B10`), each sub-task runs in a fresh isolated container/bridge while sharing one continuous session (zero synthetic log padding in `B10`, reporting both overall pass rate and `postCompactionTicketAcc`).
+- **Resuming & Retrying Failures (`--resume` / `--retry-failed`)**: By default `--resume` skips both `completed` records and deterministic non-transient failures (`CONTEXT_LENGTH_EXCEEDED`, `COMPACTION_CAPACITY_BLOCKED`, etc.), while automatically re-running transient upstream errors (`429/502/503/504`, `TIMEOUT`, `ABORTED`, `ECONNRESET`) and `budget-capped` jobs. Pass `--retry-failed` to force re-running deterministic failures as well (e.g., after upgrading a plugin or switching to `--window-scale 100k`).
 
 ### Read-Only Offline Replay & Zero-Cost Re-Weighting
 

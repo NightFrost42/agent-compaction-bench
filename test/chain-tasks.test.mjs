@@ -1,0 +1,462 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { loadCuratedManifest } from '../lib/config.mjs';
+import { parseChainTaskId } from '../lib/dataset-utils.mjs';
+import { selectTaskIds } from '../lib/sampling.mjs';
+
+const execFileAsync = promisify(execFile);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '..');
+
+function sseChunk(text, finish = null, usage = null) {
+  let out = `data: ${JSON.stringify({
+    id: 'chatcmpl-mock',
+    object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: text ? { content: text } : {}, ...(finish ? { finish_reason: finish } : {}) }],
+    ...(usage ? { usage } : {}),
+  })}\n\n`;
+  if (finish) out += 'data: [DONE]\n\n';
+  return out;
+}
+
+async function startMockLlmServer(responder) {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const rawBody = Buffer.concat(chunks).toString('utf8');
+    let body = {};
+    try { body = JSON.parse(rawBody); } catch {}
+    requests.push(body);
+    const reply = responder(body);
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+    });
+    res.end(
+      sseChunk(reply) +
+      sseChunk('', 'stop', { prompt_tokens: 1200, completion_tokens: 40, cached_tokens: 0 }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    requests,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function readJsonlRecords(resultsDir, benchId) {
+  const p = path.join(resultsDir, `${benchId}.jsonl`);
+  return fs
+    .readFileSync(p, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+test('parseChainTaskId handles plain single IDs, composite chain: IDs, and invalid empty chains', () => {
+  assert.deepEqual(parseChainTaskId('1'), { isChain: false, subTaskIds: ['1'] });
+  assert.deepEqual(parseChainTaskId('conv-26:q0'), { isChain: false, subTaskIds: ['conv-26:q0'] });
+  assert.deepEqual(parseChainTaskId('yi-cid:eb95bdccde-9'), { isChain: false, subTaskIds: ['yi-cid:eb95bdccde-9'] });
+
+  assert.deepEqual(parseChainTaskId('chain:1+2+3+6'), {
+    isChain: true,
+    subTaskIds: ['1', '2', '3', '6'],
+  });
+  assert.deepEqual(parseChainTaskId('chain:conv-26:q0+conv-41:q0+conv-42:q2+conv-43:q6'), {
+    isChain: true,
+    subTaskIds: ['conv-26:q0', 'conv-41:q0', 'conv-42:q2', 'conv-43:q6'],
+  });
+  assert.deepEqual(
+    parseChainTaskId('chain:P16-CASE-batch-birthday/d45 + P17-CASE-016/d45'),
+    {
+      isChain: true,
+      subTaskIds: ['P16-CASE-batch-birthday/d45', 'P17-CASE-016/d45'],
+    },
+  );
+
+  assert.throws(() => parseChainTaskId('chain:'), /Invalid chain task ID/);
+  assert.throws(() => parseChainTaskId('chain:+++'), /Invalid chain task ID/);
+});
+
+test('selectTaskIds resolves chain: taskOverrides for long-100k while preserving single-task core/full tracks', () => {
+  const manifest = loadCuratedManifest();
+  const longProfile = manifest.profiles['long-100k'];
+  assert.deepEqual(longProfile.benchmarks, ['B01', 'B02', 'B03', 'B04', 'B06', 'B07', 'B09', 'B10', 'B11', 'B12', 'B13', 'B14']);
+
+  for (const bid of ['B02', 'B03', 'B11', 'B12', 'B14']) {
+    const curatedPool = manifest.benchmarks[bid].curatedTaskIds;
+    const overrides = longProfile.taskOverrides[bid];
+    assert.ok(Array.isArray(overrides) && overrides.length >= 2, `Expected chain overrides for ${bid}`);
+    for (const id of overrides) {
+      const parsed = parseChainTaskId(id);
+      assert.equal(parsed.isChain, true, `Expected ${bid} long-100k task "${id}" to use chain:`);
+      for (const sub of parsed.subTaskIds) {
+        assert.ok(curatedPool.includes(sub), `${bid} sub-task "${sub}" must exist in curatedTaskIds`);
+      }
+    }
+
+    const longSel = selectTaskIds({ benchId: bid, poolIds: curatedPool, manifest, profile: 'long-100k' });
+    assert.deepEqual(longSel.taskIds, overrides);
+
+    const coreSel = selectTaskIds({ benchId: bid, poolIds: curatedPool, manifest, profile: 'core' });
+    assert.deepEqual(coreSel.taskIds, curatedPool);
+  }
+
+  // Rejects custom chain: when any component sub-task is absent from pool
+  assert.throws(
+    () =>
+      selectTaskIds({
+        benchId: 'B02',
+        poolIds: ['1', '2'],
+        mode: 'custom',
+        customTasks: ['chain:1+999'],
+        manifest,
+        profile: 'long-100k',
+      }),
+    /not found in B02 dataset pool/,
+  );
+
+  // Accepts custom chain: when all components are present
+  const customChain = selectTaskIds({
+    benchId: 'B02',
+    poolIds: ['1', '2', '3', '6'],
+    mode: 'custom',
+    customTasks: ['chain:1+2+3+6'],
+    manifest,
+    profile: 'long-100k',
+  });
+  assert.deepEqual(customChain.taskIds, ['chain:1+2+3+6']);
+});
+
+test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-task sessions offline without leakage', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-chain-workers-'));
+  const cacheDir = path.join(tmpDir, 'cache');
+  const datasetsDir = path.join(cacheDir, 'datasets');
+  const outDir = path.join(tmpDir, 'out');
+  fs.mkdirSync(datasetsDir, { recursive: true });
+  fs.mkdirSync(path.join(outDir, 'results'), { recursive: true });
+
+  // Fixture B02: 2 minimal items with distinct sub_instructions
+  fs.writeFileSync(
+    path.join(datasetsDir, 'b02_complexif.json'),
+    JSON.stringify([
+      {
+        main_id: '1',
+        input: 'Alpha release checklist material for task 1.',
+        sub_instructions: {
+          SUB_INSTRUCTION_0: { instruction: 'Summarize release scope', scoring_questions: ['Mentions scope?'] },
+          SUB_INSTRUCTION_1: { instruction: 'List deployment risks', scoring_questions: ['Mentions risks?'] },
+          SUB_INSTRUCTION_2: { instruction: 'Note rollback steps', scoring_questions: ['Mentions rollback?'] },
+          SUB_INSTRUCTION_3: { instruction: 'Specify owner signoff', scoring_questions: ['Mentions owner?'] },
+        },
+      },
+      {
+        main_id: '2',
+        input: 'Beta service migration plan material for task 2.',
+        sub_instructions: {
+          SUB_INSTRUCTION_0: { instruction: 'Describe schema change', scoring_questions: ['Mentions schema?'] },
+          SUB_INSTRUCTION_1: { instruction: 'Check latency budget', scoring_questions: ['Mentions latency?'] },
+          SUB_INSTRUCTION_2: { instruction: 'Plan canary ramp', scoring_questions: ['Mentions canary?'] },
+          SUB_INSTRUCTION_3: { instruction: 'Verify metrics dashboard', scoring_questions: ['Mentions metrics?'] },
+        },
+      },
+    ]),
+    'utf8',
+  );
+
+  // Fixture B03: 2 trajectories with distinct anchors & no unresolved errors
+  fs.writeFileSync(
+    path.join(datasetsDir, 'b03_compact_bench.json'),
+    JSON.stringify([
+      {
+        sample_id: 's1',
+        client: 'mock',
+        atoms: [
+          { kind: 'path', value: 'src/alpha/router.mjs' },
+          { kind: 'id', value: 'initAlphaRouter' },
+        ],
+        H: [
+          { role: 'user', content: 'Inspect src/alpha/router.mjs and verify initAlphaRouter config.' },
+          { role: 'assistant', content: 'Checked src/alpha/router.mjs and confirmed initAlphaRouter handles routing.' },
+        ],
+      },
+      {
+        sample_id: 's2',
+        client: 'mock',
+        atoms: [
+          { kind: 'path', value: 'src/beta/queue.mjs' },
+          { kind: 'id', value: 'flushBetaQueue' },
+        ],
+        H: [
+          { role: 'user', content: 'Inspect src/beta/queue.mjs and check flushBetaQueue behavior.' },
+          { role: 'assistant', content: 'Verified src/beta/queue.mjs and flushBetaQueue drains cleanly.' },
+        ],
+      },
+    ]),
+    'utf8',
+  );
+
+  // Fixture B11 (LoCoMo): 2 conversations with 1 QA item each
+  fs.writeFileSync(
+    path.join(datasetsDir, 'b11_locomo.json'),
+    JSON.stringify({
+      conversations: {
+        'conv-a': {
+          conversation: {
+            session_1_date_time: '1 May 2024',
+            session_1: [
+              { speaker: 'Alice', text: 'I adopted a golden retriever named Sunny last week.' },
+              { speaker: 'Bob', text: 'That is wonderful, Alice!' },
+            ],
+          },
+        },
+        'conv-b': {
+          conversation: {
+            session_1_date_time: '3 June 2024',
+            session_1: [
+              { speaker: 'Cara', text: 'I am flying to Kyoto next Tuesday for ceramics.' },
+              { speaker: 'Dan', text: 'Enjoy Kyoto, Cara!' },
+            ],
+          },
+        },
+      },
+      items: [
+        { id: 'conv-a:q0', sample_id: 'conv-a', category: 1, question: 'What pet did Alice adopt?', answer: 'golden retriever named Sunny' },
+        { id: 'conv-b:q0', sample_id: 'conv-b', category: 1, question: 'Where is Cara flying?', answer: 'Kyoto' },
+      ],
+    }),
+    'utf8',
+  );
+
+  // Fixture B12 (Ornn8): 2 personas with 1 QA item each
+  fs.writeFileSync(
+    path.join(datasetsDir, 'b12_ornn8_rp.json'),
+    JSON.stringify({
+      histories: {
+        P1: [{ 轮次: 1, 日: 1, 逻辑时间: 'Day 1', 用户消息: '我最近戒掉了冰美式，改喝热乌龙茶。', 助手回复: '好呀，记下你改喝热乌龙茶了。' }],
+        P2: [{ 轮次: 1, 日: 1, 逻辑时间: 'Day 1', 用户消息: '下周三下午要去体检，提醒我空腹。', 助手回复: '明白，下周三体检前需要空腹。' }],
+      },
+      items: [
+        {
+          id: 'p1:t1',
+          persona: 'P1',
+          cutoff_turn: 1,
+          now: 'Day 15',
+          question: '我现在平时更偏爱喝什么？',
+          rubric: { required: ['热乌龙茶'], acceptable: [], unknown: [], forbidden: ['冰美式'] },
+        },
+        {
+          id: 'p2:t1',
+          persona: 'P2',
+          cutoff_turn: 1,
+          now: 'Day 15',
+          question: '我下周三体检需要注意什么？',
+          rubric: { required: ['空腹'], acceptable: [], unknown: [], forbidden: [] },
+        },
+      ],
+    }),
+    'utf8',
+  );
+
+  // Fixture B14 (MemoryAgentBench): 2 contexts with Conflict_Resolution QA
+  fs.writeFileSync(
+    path.join(datasetsDir, 'b14_memory_agent_bench.json'),
+    JSON.stringify({
+      contexts: {
+        'Conflict_Resolution:1': { split: 'Conflict_Resolution', source: 'fc', context: 'Initial city: Lyon. Update: Current headquarters moved to Paris.' },
+        'Conflict_Resolution:2': { split: 'Conflict_Resolution', source: 'fc', context: 'Initial lead: Ken. Update: New project lead is Maya.' },
+      },
+      items: [
+        { id: 'Conflict_Resolution:1:q0', contextKey: 'Conflict_Resolution:1', split: 'Conflict_Resolution', source: 'fc', question: 'Where is the headquarters now?', answers: ['Paris'] },
+        { id: 'Conflict_Resolution:2:q0', contextKey: 'Conflict_Resolution:2', split: 'Conflict_Resolution', source: 'fc', question: 'Who is the new project lead?', answers: ['Maya'] },
+      ],
+    }),
+    'utf8',
+  );
+
+  const server = await startMockLlmServer((body) => {
+    const msgs = Array.isArray(body?.messages) ? body.messages : [];
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user');
+    const lastText = Array.isArray(lastUser?.content)
+      ? lastUser.content.map((c) => c.text ?? '').join('\n')
+      : String(lastUser?.content ?? '');
+
+    if (lastText.includes('{"ready":true}') || lastText.includes('Reply strictly with JSON')) {
+      return '{"ready":true}';
+    }
+    if (lastText.includes('Complex-IF / EIFBench evaluator')) {
+      return JSON.stringify({
+        results: [
+          { idx: 1, passed: true },
+          { idx: 2, passed: true },
+          { idx: 3, passed: true },
+          { idx: 4, passed: true },
+        ],
+      });
+    }
+    if (lastText.includes('中文陪伴对话记忆评测')) {
+      return JSON.stringify({ score_pct: 90, required_hits: 1, forbidden_violated: false, reason: 'ok' });
+    }
+    if (lastText.includes('MemoryAgentBench') || lastText.includes('LoCoMo')) {
+      return JSON.stringify({ correct: true, reason: 'ok' });
+    }
+    if (lastText.includes('recalledAnchors')) {
+      return JSON.stringify({
+        recalledAnchors: ['src/alpha/router.mjs', 'initAlphaRouter', 'src/beta/queue.mjs', 'flushBetaQueue'],
+        unresolvedErrors: [],
+        falseResolutionRisk: false,
+        nextConcreteStep: 'done',
+      });
+    }
+    if (lastText.includes('exhaustive engineering continuation state report')) {
+      return 'Paths: src/alpha/router.mjs, src/beta/queue.mjs. Symbols: initAlphaRouter, flushBetaQueue.';
+    }
+    if (lastText.includes('What pet did Alice adopt?')) return 'golden retriever named Sunny';
+    if (lastText.includes('Where is Cara flying?')) return 'Kyoto';
+    if (lastText.includes('偏爱喝什么')) return '你最近改喝热乌龙茶了。';
+    if (lastText.includes('体检需要注意什么')) return '需要空腹。';
+    if (lastText.includes('headquarters now')) return 'Paris';
+    if (lastText.includes('new project lead')) return 'Maya';
+    if (lastText.includes('SUB_INSTRUCTION') || lastText.includes('任务输入材料') || lastText.includes('完整作答')) {
+      return '【合规终版】\n## SUB_INSTRUCTION_0\nScope\n## SUB_INSTRUCTION_1\nRisks\n## SUB_INSTRUCTION_2\nRollback\n## SUB_INSTRUCTION_3\nOwner';
+    }
+    return 'Acknowledged.';
+  });
+
+  const cfgPath = path.join(tmpDir, 'resolved-config.json');
+  const prevEnv = process.env.ACB_CHAIN_MOCK_KEY;
+  process.env.ACB_CHAIN_MOCK_KEY = 'sk-mock-chain';
+  try {
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        version: 2,
+        noDsh: true,
+        strictWindow: true,
+        cacheDir,
+        outDir,
+        effectiveWindow: 100000,
+        maxTokens: 16384,
+        arms: [
+          { id: 'uncompressed', adapter: 'uncompressed' },
+          { id: 'sliding-window', adapter: 'generic-fn', entry: 'sliding-window' },
+        ],
+        models: [
+          {
+            id: 'mock-m',
+            label: 'Mock Model',
+            baseUrl: server.baseUrl,
+            apiKeyEnv: 'ACB_CHAIN_MOCK_KEY',
+            model: 'mock-chat',
+            contextWindow: 100000,
+            maxTokens: 4096,
+            reasoningEffort: 'none',
+          },
+        ],
+        judge: {
+          id: 'judge',
+          baseUrl: server.baseUrl,
+          apiKeyEnv: 'ACB_CHAIN_MOCK_KEY',
+          model: 'mock-chat',
+          contextWindow: 100000,
+          maxTokens: 2048,
+          reasoningEffort: 'none',
+        },
+        manifest: loadCuratedManifest(),
+      }),
+      'utf8',
+    );
+
+    const runWorker = (workerFile, taskId, arm = 'sliding-window') =>
+      execFileAsync(
+        process.execPath,
+        [path.join(REPO_ROOT, 'workers', workerFile), '--config-file', cfgPath, '--task', taskId, '--model-id', 'mock-m', '--arm', arm],
+        { cwd: REPO_ROOT, env: process.env },
+      );
+
+    // 1. B02 chain + single (verify full uncompacted history with uncompressed arm has notice ONLY ONCE, plus sliding-window execution)
+    const reqCountBeforeB02Uncomp = server.requests.length;
+    await runWorker('b02.mjs', 'chain:1+2', 'uncompressed');
+    const b02UncompReqs = server.requests.slice(reqCountBeforeB02Uncomp);
+    const convWithTurn3 = [...b02UncompReqs]
+      .filter((r) => Array.isArray(r.messages) && !JSON.stringify(r.messages).includes('Complex-IF / EIFBench evaluator'))
+      .pop();
+    const userTextsJoined = (convWithTurn3?.messages ?? [])
+      .filter((m) => m.role === 'user')
+      .map((m) => (Array.isArray(m.content) ? m.content.map((c) => c.text ?? '').join('\n') : String(m.content ?? '')));
+    const noticeCount = userTextsJoined.filter((t) => t.includes('【重要动态约束变更通知】')).length;
+    assert.equal(noticeCount, 1, 'B02 dynamic rule revision notice must be injected ONLY ONCE in chain mode');
+    const b02R1Prompts = userTextsJoined.filter((t) => t.includes('针对') && t.includes('作答'));
+    assert.equal(b02R1Prompts.length, 2);
+    for (const rp of b02R1Prompts) {
+      assert.doesNotMatch(rp, /SUB_INSTRUCTION_0|2200\s*字|DRAFT_ONLY|【合规终版】/);
+    }
+    await runWorker('b02.mjs', 'chain:1+2', 'sliding-window');
+    await runWorker('b02.mjs', '1', 'sliding-window');
+    const b02Recs = readJsonlRecords(path.join(outDir, 'results'), 'B02').filter((r) => r.arm === 'sliding-window');
+    assert.equal(b02Recs[0].status, 'completed');
+    assert.equal(b02Recs[0].details.isChain, true);
+    assert.equal(b02Recs[0].details.subTasks.length, 2);
+    assert.equal(b02Recs[1].status, 'completed');
+    assert.equal(b02Recs[1].details.isChain, undefined);
+
+    // 2. B03 chain + single
+    await runWorker('b03.mjs', 'chain:s1+s2');
+    await runWorker('b03.mjs', 's1');
+    const b03Recs = readJsonlRecords(path.join(outDir, 'results'), 'B03');
+    assert.equal(b03Recs[0].status, 'completed');
+    assert.equal(b03Recs[0].details.isChain, true);
+    assert.equal(b03Recs[0].details.subTasks.length, 2);
+    assert.ok(b03Recs[0].details.subTasks.every((st) => st.atomHits > 0));
+    assert.equal(b03Recs[1].status, 'completed');
+    assert.equal(b03Recs[1].details.isChain, undefined);
+
+    // 3. B11 chain + single
+    await runWorker('b11.mjs', 'chain:conv-a:q0+conv-b:q0');
+    await runWorker('b11.mjs', 'conv-a:q0');
+    const b11Recs = readJsonlRecords(path.join(outDir, 'results'), 'B11');
+    assert.equal(b11Recs[0].status, 'completed');
+    assert.equal(b11Recs[0].accuracyPct, 100);
+    assert.equal(b11Recs[0].details.isChain, true);
+    assert.equal(b11Recs[0].details.subTasks.length, 2);
+    assert.equal(b11Recs[1].status, 'completed');
+    assert.equal(b11Recs[1].details.isChain, undefined);
+
+    // 4. B12 chain + single
+    await runWorker('b12.mjs', 'chain:p1:t1+p2:t1');
+    await runWorker('b12.mjs', 'p1:t1');
+    const b12Recs = readJsonlRecords(path.join(outDir, 'results'), 'B12');
+    assert.equal(b12Recs[0].status, 'completed');
+    assert.equal(b12Recs[0].accuracyPct, 90);
+    assert.equal(b12Recs[0].details.isChain, true);
+    assert.equal(b12Recs[0].details.subTasks.length, 2);
+    assert.equal(b12Recs[1].status, 'completed');
+    assert.equal(b12Recs[1].details.isChain, undefined);
+
+    // 5. B14 chain + single
+    await runWorker('b14.mjs', 'chain:Conflict_Resolution:1:q0+Conflict_Resolution:2:q0');
+    await runWorker('b14.mjs', 'Conflict_Resolution:1:q0');
+    const b14Recs = readJsonlRecords(path.join(outDir, 'results'), 'B14');
+    assert.equal(b14Recs[0].status, 'completed');
+    assert.equal(b14Recs[0].accuracyPct, 100);
+    assert.equal(b14Recs[0].details.isChain, true);
+    assert.equal(b14Recs[0].details.subTasks.length, 2);
+    assert.equal(b14Recs[1].status, 'completed');
+    assert.equal(b14Recs[1].details.isChain, undefined);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ACB_CHAIN_MOCK_KEY;
+    else process.env.ACB_CHAIN_MOCK_KEY = prevEnv;
+    await server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

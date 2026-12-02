@@ -57,7 +57,7 @@ const rec = await runIsolatedArm({
     'You are a helpful personal AI assistant with long-term memory across past chat sessions. ' +
     'Pay close attention to session dates, chronological order, and knowledge updates where newer facts supersede older ones. ' +
     'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
-  episodeFn: async ({ session, runTurn, host }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, host }) => {
     let turnNum = 1;
     for (let i = 0; i < (item.haystack_sessions ?? []).length; i++) {
       const sess = item.haystack_sessions[i];
@@ -70,6 +70,7 @@ const rec = await runIsolatedArm({
         if (msg.role === 'user') {
           if (pendingUser !== null) {
             appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Understood.', modelSpec });
+            await maybeCompactDuringReplay({ turnNum });
           }
           pendingUser = prefix + (msg.content ?? '');
           firstInSess = false;
@@ -80,12 +81,14 @@ const rec = await runIsolatedArm({
             assistantText: msg.content ?? '',
             modelSpec,
           });
+          await maybeCompactDuringReplay({ turnNum });
           pendingUser = null;
           firstInSess = false;
         }
       }
       if (pendingUser !== null) {
         appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Noted.', modelSpec });
+        await maybeCompactDuringReplay({ turnNum });
       }
     }
 
@@ -104,7 +107,7 @@ const rec = await runIsolatedArm({
       phaseName: 'after-R1',
       userText: `[Current Date: ${item.question_date}]\nQuestion: ${item.question}\nProvide a direct, accurate, concise answer based on the most up-to-date facts and dates in our conversation history.`,
       append: true,
-      maxSteps: 5,
+      maxSteps: 8,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });

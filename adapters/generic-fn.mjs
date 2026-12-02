@@ -123,6 +123,7 @@ export class GenericFnAdapter extends CompactionAdapter {
           const info = await ctx.llmCtxObj.resolveModelInfo();
           let text = '';
           let usage = null;
+          let finishReason = null;
           for await (const ev of ctx.llmCtxObj.stream({
             provider: 'bench',
             model: ctx.modelSpec?.model,
@@ -135,8 +136,9 @@ export class GenericFnAdapter extends CompactionAdapter {
           })) {
             if (ev.type === 'text-delta' && ev.text) text += ev.text;
             else if (ev.type === 'usage' && ev.usage) usage = ev.usage;
+            else if (ev.type === 'finish' && ev.reason) finishReason = ev.reason;
           }
-          return { text, usage };
+          return { text, usage, finishReason };
         }
       : null;
 

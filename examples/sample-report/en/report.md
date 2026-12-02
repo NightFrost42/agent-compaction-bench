@@ -1,6 +1,6 @@
 # Agent Compaction Benchmark Sample Report (B01–B14)
 
-> Generated: 2026-12-02T08:54:17.986Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
+> Generated: 2026-12-02T17:33:58.986Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
 
 ## Evaluated Arms
 
@@ -49,6 +49,7 @@
 
 ![Capability Profile (GPT-4.1)](./charts/capability-radar-gpt-4.1.svg)
 ![Engineering Trade-offs (GPT-4.1)](./charts/engineering-radar-gpt-4.1.svg)
+![2D Pareto Frontier Scatter (GPT-4.1)](./charts/pareto-scatter-gpt-4.1.svg)
 
 ### 1. All-Samples Comparison Table
 
@@ -160,21 +161,21 @@
 
 ### 3. Arena Leaderboard & Pareto Analysis (Effective-Signal vs Floor/No-Signal Stratification)
 
-| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
-|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (Best Quality) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 74.73% | +3.84 pp | 3.27× | 13344 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
-| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 56.52% | -13.21 pp | 2.08× | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 48.33% | -22.03 pp | 4.19× | 9549 ms | 56.5 s | +10.5% | \$1.53 | -18.0% | +1.3% |
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 74.73% | +3.84 pp | 3.27× | — | 13344 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
+| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 56.52% | -13.21 pp | 2.08× | — | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 48.33% | -22.03 pp | 4.19× | — | 9549 ms | 56.5 s | +10.5% | \$1.53 | -18.0% | +1.3% |
 
 > Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` (task-weighted Ratio of Means across all non-`P0` benchmarks including `0→1` Floor rescues) alongside `Mean R (×)` and `Mean Completion %`; `Macro RoM %` reports equal-benchmark Ratio of Means. Both eliminate tiny-sample 200% ratio leverage. `Total Cost Δ%` aggregates total paired USD; `[Partial]` arms are excluded from Pareto dominance.
 
 #### Official-Only Leaderboard (excluding synthetic `P0` / `B04`)
 
-| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
-|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (Best Quality) | 12 | 100.00% | 75.43% | 109.25% | 109.59% | 73.17% | +4.16 pp | 3.27× | 13089 ms | 66.0 s | +20.5% | \$2.37 | +29.2% | +12.5% |
-| 2 | `plugin-b-inline` | — | 12 | 100.00% | 56.00% | 81.12% | 80.80% | 53.95% | -13.89 pp | 2.09× | N/A (inline) | 97.5 s | +78.1% | \$3.46 | +88.9% | +14.9% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -23.87 pp | 4.21× | 9412 ms | 57.6 s | +10.4% | \$1.50 | -18.1% | +1.4% |
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 12 | 100.00% | 75.43% | 109.25% | 109.59% | 73.17% | +4.16 pp | 3.27× | — | 13089 ms | 66.0 s | +20.5% | \$2.37 | +29.2% | +12.5% |
+| 2 | `plugin-b-inline` | — | 12 | 100.00% | 56.00% | 81.12% | 80.80% | 53.95% | -13.89 pp | 2.09× | — | N/A (inline) | 97.5 s | +78.1% | \$3.46 | +88.9% | +14.9% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -23.87 pp | 4.21× | — | 9412 ms | 57.6 s | +10.4% | \$1.50 | -18.1% | +1.4% |
 
 #### Floor / No-Signal Benchmarks (`uncompressed === 0%`, excluded from Pareto averages)
 

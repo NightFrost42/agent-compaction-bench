@@ -13,13 +13,14 @@ import {
   tryResolveHostModules,
 } from './lib/config.mjs';
 import { formatDoctorReport, runDoctor } from './lib/doctor.mjs';
+import { parseChainTaskId } from './lib/dataset-utils.mjs';
 import { atomicWriteFileSync } from './lib/file-lock.mjs';
 import { runInit } from './lib/init.mjs';
 import { generateReport } from './lib/report.mjs';
 import { buildPreflightPlan, formatPreflightPlan } from './lib/preflight.mjs';
 import { selectTaskIds } from './lib/sampling.mjs';
 import { runConcurrentJobs } from './lib/scheduler.mjs';
-import { loadCompletedKeys } from './lib/session-runner.mjs';
+import { loadResumeSkipState } from './lib/session-runner.mjs';
 import { summarizeResultsDir } from './lib/summarize.mjs';
 import { prepareDatasets } from './scripts/prepare-datasets.mjs';
 
@@ -92,7 +93,7 @@ function printHelp() {
 Usage:
   node cli.mjs doctor [--cache-dir <dir>] [--host-modules <dir>] [--json]
   node cli.mjs init [--type dsh-plugin|generic-fn] [--entry <path>] [--no-dsh] [--out-dir <dir>] [--force]
-  node cli.mjs prepare [--profile <smoke|core|roleplay|quick|b01-b10|b01-b14|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--force] [--cache-dir <dir>]
+  node cli.mjs prepare [--profile <smoke|core|roleplay|long-100k|quick|b01-b10|b01-b14|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--force] [--cache-dir <dir>]
   node cli.mjs run [options]
   node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
@@ -100,16 +101,21 @@ Usage:
 
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
-  --profile <name>                   Preset suite (default: core = P0,B01..B04,B11..B14)
+  --profile <name>                   Preset suite (default: core = P0,B01..B04,B11..B14; long-100k = 100K 6-dim track)
+  --window-scale <100k>              Override contextWindow/thresholdRatio/retainRatio across all selected benchmarks (100k => 100K/0.80/0.16)
   --benchmarks <csv>                 Override benchmarks (e.g. P0,B01,B11,B13)
   --arms <csv>                       Arm IDs from config or shorthands (default: uncompressed,dsh-basic,sliding-window; supports naive-summary, generic-fn:<path>, dsh-plugin:<path>)
   --no-dsh                           Pure-algorithm mode without DSH (defaults arms to uncompressed,sliding-window; skips vs dsh-basic table)
   --reasoning-effort <lvl>           low | medium | high | none (default: high)
-  --concurrency <1..32>              Controlled parallel workers (default: 2)
+  --concurrency <1..64>              Controlled parallel workers (default: 2)
+  --docker-concurrency <1..16>       Max concurrent Docker containers (default: 4)
   --job-retries <0..5>               Requeue transient upstream job failures to tail (default: 2)
+  --retry-failed                     Re-run deterministic non-transient failures on --resume instead of skipping them
   --lang <en|zh>                     Report output, preflight & default HTML language (default: en)
   --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:30,memory:25,precision:15,instruction:10,fidelity:10,policy:10)
   --budget-usd <num>                 Optional hard budget cap in USD (90% soft / 97.5% hard stop)
+  --enforce-hard-wire-cap            Enforce synthetic 1.8x alignedThresholdTokens context cap on non-uncompressed wire requests
+  --no-strict-window                 Disable default strict simulated context window wall (round(threshold / 0.80) * 1.08)
   --dry-run                          Show Storage & API Cost Preflight only and exit (zero downloads, zero API spend)
   -y, --yes                          Skip interactive confirmation prompt and auto-prepare missing datasets/envs
   --no-auto-prepare                  Do not auto-download/prepare missing datasets; fail with manual "prepare" command
@@ -168,7 +174,32 @@ function readCachedPoolIds(benchId, runConfig, manifest) {
       }
     }
   }
-  return manifest.benchmarks[benchId]?.curatedTaskIds ?? [];
+  const baseIds = manifest.benchmarks[benchId]?.curatedTaskIds ?? [];
+  const profileOverrides = manifest.profiles?.[runConfig?.profile]?.taskOverrides?.[benchId] ?? [];
+  const expandedOverrides = profileOverrides.flatMap((id) => parseChainTaskId(id).subTaskIds);
+  if (benchId === 'B09') {
+    const devListPath = path.join(runConfig.cacheDir, 'datasets', 'b09_appworld', 'data', 'datasets', 'dev.txt');
+    const localIds = fs.existsSync(devListPath)
+      ? fs.readFileSync(devListPath, 'utf8').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      : [];
+    return [...new Set([...baseIds, ...expandedOverrides, ...localIds])];
+  }
+  if (benchId === 'B10') {
+    const tau2DomainsDir = path.join(runConfig.cacheDir, 'datasets', 'tau2-bench', 'data', 'tau2', 'domains');
+    const localIds = [];
+    for (const dom of ['airline', 'retail']) {
+      const p = path.join(tau2DomainsDir, dom, 'tasks.json');
+      if (!fs.existsSync(p)) continue;
+      try {
+        const arr = JSON.parse(fs.readFileSync(p, 'utf8'));
+        for (const t of Array.isArray(arr) ? arr : []) {
+          if (t?.id !== undefined && t?.id !== null) localIds.push(`${dom}:${t.id}`);
+        }
+      } catch {}
+    }
+    return [...new Set([...baseIds, ...expandedOverrides, ...localIds])];
+  }
+  return [...new Set([...baseIds, ...expandedOverrides])];
 }
 
 function extractNumericUsd(obj) {
@@ -295,18 +326,20 @@ async function cmdRun(flags) {
       ? resolveHostModules(runConfig.hostModules)
       : tryResolveHostModules(runConfig.hostModules);
 
-  const completedKeys = new Set();
   const preExistingResultsDir = path.join(runConfig.outDir, 'results');
-  if (fs.existsSync(preExistingResultsDir)) {
-    for (const bid of runConfig.benchmarks) {
-      for (const [k] of loadCompletedKeys(preExistingResultsDir, bid)) {
-        completedKeys.add(`${bid}::${k}`);
-      }
-    }
+  const { completedKeys, terminalFailKeys, skippedTerminalFailCount } = loadResumeSkipState(
+    preExistingResultsDir,
+    runConfig.benchmarks,
+    { retryFailed: runConfig.retryFailed },
+  );
+  if (skippedTerminalFailCount > 0) {
+    console.log(runConfig.lang === 'zh'
+      ? `[SKIP TERMINAL-FAIL] --resume 默认跳过 ${skippedTerminalFailCount} 条非瞬态确定性失败（如需强制重跑请传 --retry-failed）。`
+      : `[SKIP TERMINAL-FAIL] --resume skipping ${skippedTerminalFailCount} deterministic non-transient failure(s) (pass --retry-failed to force re-run).`);
   }
 
   let { samplingMap, allJobs } = buildSamplingAndJobs(runConfig, manifest);
-  const plan = buildPreflightPlan({ runConfig, manifest, samplingMap, completedKeys });
+  const plan = buildPreflightPlan({ runConfig, manifest, samplingMap, completedKeys, terminalFailKeys });
   console.log(formatPreflightPlan(plan, { lang: runConfig.lang }));
 
   if (dryRun) {
@@ -383,6 +416,7 @@ async function cmdRun(flags) {
       configFilePath,
       jobs: canaryJobs,
       completedKeys,
+      terminalFailKeys,
     });
     runFailures.push(...(cRes.failures ?? []));
     if (restJobs.length > 0) {
@@ -391,11 +425,12 @@ async function cmdRun(flags) {
         configFilePath,
         jobs: restJobs,
         completedKeys,
+        terminalFailKeys,
       });
       runFailures.push(...(rRes.failures ?? []));
     }
   } else {
-    const rRes = await runConcurrentJobs({ runConfig, configFilePath, jobs: allJobs, completedKeys });
+    const rRes = await runConcurrentJobs({ runConfig, configFilePath, jobs: allJobs, completedKeys, terminalFailKeys });
     runFailures.push(...(rRes.failures ?? []));
   }
   if (runFailures.length > 0) {

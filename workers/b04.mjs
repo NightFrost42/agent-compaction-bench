@@ -75,7 +75,7 @@ const rec = await runIsolatedArm({
         phaseName: 'after-R1',
         userText: st.prompt,
         append: true,
-        maxSteps: 4,
+        maxSteps: 8,
         enableHistoryTools: true,
         autoCompactBeforeStep: true,
       });

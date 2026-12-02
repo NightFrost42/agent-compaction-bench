@@ -61,8 +61,11 @@ test('naive-summary (~5x single-turn LLM summarizer) runs DSH-free, respects ~5x
 
   assert.equal(out.compacted, true);
   assert.ok(out.droppedTokens > 4000);
-  const expectedMax = Math.max(256, Math.round(out.droppedTokens / 5));
+  const expectedTarget = Math.max(256, Math.round(out.droppedTokens / 5));
+  const expectedMax = Math.max(4096, expectedTarget * 3);
+  assert.equal(out.targetSummaryTokens, expectedTarget);
   assert.equal(capturedCall.maxTokens, expectedMax);
+  assert.match(String(capturedCall.messages?.[1]?.content?.[0]?.text ?? ''), new RegExp(`~${expectedTarget} tokens`));
   assert.equal(out.messages[0].role, 'system');
   assert.match(out.messages[1].content[0].text, /Summary of earlier steps 1\.\.6\./);
 

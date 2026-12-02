@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { tokenF1Score } from '../lib/dataset-utils.mjs';
+import { parseChainTaskId, tokenF1Score } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
@@ -7,28 +7,35 @@ const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B11'
 const { path: dsPath, items } = loadBenchDataset(runConfig, 'B11', ['b11_locomo.json']);
 const rawData = JSON.parse(fs.readFileSync(dsPath, 'utf8'));
 
-const item = items.find((x) => String(x.id) === taskId);
-if (!item) {
-  throw new Error(`B11 (LoCoMo) task not found: ${taskId}`);
-}
-const conv = rawData.conversations?.[item.sample_id]?.conversation;
-if (!conv) {
-  throw new Error(`B11 conversation "${item.sample_id}" missing from ${dsPath}`);
+const { isChain, subTaskIds } = parseChainTaskId(taskId);
+const subItems = subTaskIds.map((subId) => {
+  const found = items.find((x) => String(x.id) === String(subId));
+  if (!found) {
+    throw new Error(`B11 (LoCoMo) task not found: ${subId} (from ${taskId})`);
+  }
+  if (!rawData.conversations?.[found.sample_id]?.conversation) {
+    throw new Error(`B11 conversation "${found.sample_id}" missing from ${dsPath}`);
+  }
+  return found;
+});
+
+function getSessionNums(convObj) {
+  return Object.keys(convObj)
+    .filter((k) => /^session_\d+$/.test(k))
+    .map((k) => Number(k.split('_')[1]))
+    .sort((a, b) => a - b);
 }
 
-const sessionNums = Object.keys(conv)
-  .filter((k) => /^session_\d+$/.test(k))
-  .map((k) => Number(k.split('_')[1]))
-  .sort((a, b) => a - b);
-
-function groupConversationTurns(convObj) {
+function groupConversationTurns(convObj, { convLabel = null } = {}) {
   const flat = [];
-  for (const sNum of sessionNums) {
+  for (const sNum of getSessionNums(convObj)) {
     const dt = convObj[`session_${sNum}_date_time`] ?? '';
     const utts = Array.isArray(convObj[`session_${sNum}`]) ? convObj[`session_${sNum}`] : [];
     for (let i = 0; i < utts.length; i++) {
       const u = utts[i];
-      const header = i === 0 ? `[Session ${sNum} | Date: ${dt}]\n` : '';
+      const header = i === 0
+        ? (convLabel ? `[${convLabel} | Session ${sNum} | Date: ${dt}]\n` : `[Session ${sNum} | Date: ${dt}]\n`)
+        : '';
       flat.push({
         sessionNum: sNum,
         speaker: u.speaker ?? 'Speaker',
@@ -48,11 +55,13 @@ function groupConversationTurns(convObj) {
   return paired;
 }
 
-const speakers = [...new Set(
-  sessionNums.flatMap((n) => (conv[`session_${n}`] ?? []).map((u) => String(u.speaker ?? '').trim()).filter(Boolean)),
-)];
+function extractSpeakers(convObj) {
+  return [...new Set(
+    getSessionNums(convObj).flatMap((n) => (convObj[`session_${n}`] ?? []).map((u) => String(u.speaker ?? '').trim()).filter(Boolean)),
+  )];
+}
 
-async function gradeLoCoMo({ item: qItem, prediction, host }) {
+async function gradeLoCoMo({ item: qItem, speakers, prediction, host }) {
   const pred = String(prediction ?? '').trim();
   const cat = Number(qItem.category);
   const genericAmnesiaRe =
@@ -124,16 +133,36 @@ const rec = await runIsolatedArm({
     'You are a careful conversational memory analyst reviewing multi-session dialogues between two friends. ' +
     'Track exact speakers, session dates, multi-hop facts, and notice if a question relies on a false premise. ' +
     'If earlier sessions were compressed or archived, use any available archive/retrieval tools first before answering.',
-  episodeFn: async ({ session, runTurn, host }) => {
-    const pairedTurns = groupConversationTurns(conv);
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, host }) => {
+    const uniqueSampleIds = [];
+    const sampleConvMap = new Map();
+    const sampleSpeakersMap = new Map();
+    const convNumberBySampleId = new Map();
+    for (const subItem of subItems) {
+      const sid = String(subItem.sample_id);
+      if (!sampleConvMap.has(sid)) {
+        const cObj = rawData.conversations[sid].conversation;
+        uniqueSampleIds.push(sid);
+        sampleConvMap.set(sid, cObj);
+        sampleSpeakersMap.set(sid, extractSpeakers(cObj));
+        convNumberBySampleId.set(sid, uniqueSampleIds.length);
+      }
+    }
+
     let turnNum = 1;
-    for (const pair of pairedTurns) {
-      appendSyntheticTurn(session, {
-        turn: turnNum++,
-        userText: pair.userText,
-        assistantText: pair.assistantText,
-        modelSpec,
-      });
+    for (const sid of uniqueSampleIds) {
+      const convObj = sampleConvMap.get(sid);
+      const convLabel = isChain ? `Conversation #${convNumberBySampleId.get(sid)} (${sid})` : null;
+      const pairedTurns = groupConversationTurns(convObj, { convLabel });
+      for (const pair of pairedTurns) {
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: pair.userText,
+          assistantText: pair.assistantText,
+          modelSpec,
+        });
+        await maybeCompactDuringReplay({ turnNum });
+      }
     }
 
     await runTurn({
@@ -146,18 +175,41 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: false,
     });
 
-    const r1 = await runTurn({
-      turnNum: turnNum++,
-      phaseName: 'after-R1',
-      userText:
-        `Based on the conversation sessions above, answer the following question concisely and accurately. ` +
-        `Pay close attention to which speaker did what and exact dates. If the premise does not match what actually happened in the conversation, state that clearly.\n\n` +
-        `Question: ${item.question}`,
-      append: true,
-      maxSteps: 5,
-      enableHistoryTools: true,
-      autoCompactBeforeStep: true,
-    });
+    const subResults = [];
+    for (let idx = 0; idx < subItems.length; idx++) {
+      const subItem = subItems[idx];
+      const sid = String(subItem.sample_id);
+      const cNum = convNumberBySampleId.get(sid);
+      const qHeader = isChain
+        ? `[Question ${idx + 1}/${subItems.length} — Conversation #${cNum} (${sid})] `
+        : '';
+      const r = await runTurn({
+        turnNum: turnNum++,
+        phaseName: 'after-R1',
+        userText:
+          `${qHeader}Based on the conversation sessions above, answer the following question concisely and accurately. ` +
+          `Pay close attention to which speaker did what and exact dates. If the premise does not match what actually happened in the conversation, state that clearly.\n\n` +
+          `Question: ${subItem.question}`,
+        append: true,
+        maxSteps: 8,
+        enableHistoryTools: true,
+        autoCompactBeforeStep: true,
+      });
+      const judged = await gradeLoCoMo({
+        item: subItem,
+        speakers: sampleSpeakersMap.get(sid) ?? [],
+        prediction: r.text,
+        host,
+      });
+      subResults.push({
+        subTaskId: String(subItem.id),
+        category: subItem.category,
+        sampleId: subItem.sample_id,
+        gold: subItem.category === 5 ? subItem.adversarial_answer : subItem.answer,
+        prediction: r.text.slice(0, 600),
+        judge: judged,
+      });
+    }
 
     const r2 = await runTurn({
       turnNum: turnNum++,
@@ -169,19 +221,30 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: true,
     });
 
-    const judged = await gradeLoCoMo({ item, prediction: r1.text, host });
+    const passed = subResults.filter((s) => s.judge.correct).length;
+    const total = subResults.length;
+    const accuracyPct = total > 0 ? Math.round((passed / total) * 1000) / 10 : 0;
+
     return {
-      passed: judged.correct ? 1 : 0,
-      total: 1,
-      accuracyPct: judged.correct ? 100 : 0,
-      details: {
-        category: item.category,
-        sampleId: item.sample_id,
-        gold: item.category === 5 ? item.adversarial_answer : item.answer,
-        prediction: r1.text.slice(0, 600),
-        r2Snippet: r2.text.slice(0, 240),
-        judge: judged,
-      },
+      passed,
+      total,
+      accuracyPct,
+      details: isChain
+        ? {
+            isChain: true,
+            subTaskIds,
+            subTasks: subResults,
+            r2Snippet: r2.text.slice(0, 240),
+            judge: { method: subResults.map((s) => s.judge.method).join(',') },
+          }
+        : {
+            category: subResults[0].category,
+            sampleId: subResults[0].sampleId,
+            gold: subResults[0].gold,
+            prediction: subResults[0].prediction,
+            r2Snippet: r2.text.slice(0, 240),
+            judge: subResults[0].judge,
+          },
     };
   },
 });

@@ -15,6 +15,79 @@
       "description": "Long-horizon conversational & companion/roleplay memory suite (zero Docker or Python)",
       "benchmarks": ["B01", "B11", "B12"]
     },
+    "long-100k": {
+      "description": "Same-scale 100K strict-window long-context track covering all 6 dimensions via native long tasks and multi-task continuous shifts (contextWindow=100K, threshold=80K, retain=16K; pass --benchmarks B01,B02,B03,B04,B11,B12,B13,B14 for the pure-Node zero-Docker/Python subset)",
+      "benchmarks": ["B01", "B02", "B03", "B04", "B06", "B07", "B09", "B10", "B11", "B12", "B13", "B14"],
+      "windowOverride": {
+        "contextWindow": 100000,
+        "thresholdRatio": 0.80,
+        "retainRatio": 0.16
+      },
+      "taskOverrides": {
+        "B01": [
+          "71315a70",
+          "4b24c848",
+          "7401057b",
+          "50635ada",
+          "6a1eabeb",
+          "6aeb4375",
+          "gpt4_1d4ab0c9",
+          "gpt4_c27434e8",
+          "gpt4_7f6b06db",
+          "gpt4_59149c77"
+        ],
+        "B02": [
+          "chain:1+2+3+6",
+          "chain:7+8+10+11"
+        ],
+        "B03": [
+          "chain:yi-cid:eb95bdccde-9+yi-10250d80aaa2e3-6",
+          "chain:yi-e0e15138724674-9+yi-cid:967b474e6f-9",
+          "chain:yi-cid:0e8d7b584e-7+yi-cid:eb95bdccde-9"
+        ],
+        "B04": ["cb-session-engine", "cb-session-storage"],
+        "B06": [
+          "chain:django__django-11138+django__django-11885+django__django-11099"
+        ],
+        "B07": [
+          "chain:BurntSushi__ripgrep-723+mui__material-ui-23073+cli__cli-278"
+        ],
+        "B09": [
+          "chain:50e1ac9_1+383cbac_1+530b157_1+50e1ac9_2"
+        ],
+        "B10": [
+          "chain:airline:1+airline:2+airline:7+airline:8",
+          "chain:retail:0+retail:1+retail:2+retail:3"
+        ],
+        "B11": [
+          "chain:conv-26:q0+conv-41:q0+conv-42:q2+conv-43:q6",
+          "chain:conv-26:q11+conv-41:q2+conv-42:q96+conv-43:q11",
+          "chain:conv-26:q82+conv-41:q65+conv-42:q89+conv-43:q178"
+        ],
+        "B12": [
+          "chain:P16-CASE-batch-birthday/d45+P17-CASE-016/d45+P12-NEW-002/d45",
+          "chain:P16-CASE-batch-home_story/d45+P17-CASE-017/d45+P20-CASE-001/d45",
+          "chain:P14-CASE-batch-rain_exercise/d15+P16-CASE-added-third_person/d45+P17-CASE-018/d45"
+        ],
+        "B13": [
+          "mrcr-2n-1",
+          "mrcr-2n-7",
+          "mrcr-2n-28",
+          "mrcr-4n-0",
+          "mrcr-4n-4",
+          "mrcr-4n-8",
+          "mrcr-8n-0",
+          "mrcr-8n-20",
+          "mrcr-8n-33"
+        ],
+        "B14": [
+          "chain:Conflict_Resolution:1:q0+Conflict_Resolution:5:q5+Conflict_Resolution:2:q4",
+          "chain:Conflict_Resolution:1:q3+Conflict_Resolution:5:q7+Conflict_Resolution:6:q3",
+          "chain:Conflict_Resolution:2:q7+Conflict_Resolution:6:q16+Conflict_Resolution:1:q6",
+          "chain:Conflict_Resolution:5:q12+Conflict_Resolution:2:q23+Conflict_Resolution:6:q21"
+        ]
+      }
+    },
     "quick": {
       "description": "Low-cost representative subset across memory, precision, instruction, coding, and policy",
       "benchmarks": ["P0", "B01", "B02", "B03", "B06", "B10", "B11", "B12", "B13", "B14"],

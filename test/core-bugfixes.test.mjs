@@ -1,0 +1,958 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { estimateFullMessageTokens, estimateTextTokens } from '../adapters/base.mjs';
+import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
+import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
+import { resolveBenchmarkConfig } from '../lib/config.mjs';
+import { generateReport } from '../lib/report.mjs';
+import { runConcurrentJobs } from '../lib/scheduler.mjs';
+import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
+import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
+import { parseJudgeJson } from '../workers/_common.mjs';
+
+function makeSseText(content, { promptTokens = 1000, completionTokens = 20, model = 'mock-1' } = {}) {
+  return (
+    `data: ${JSON.stringify({ model, choices: [{ delta: { content } }] })}\n\n` +
+    `data: ${JSON.stringify({ model, choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens } })}\n\n` +
+    'data: [DONE]\n\n'
+  );
+}
+
+function makeSseToolCall({ id, name, args, promptTokens = 1000, completionTokens = 20, model = 'mock-1' }) {
+  return (
+    `data: ${JSON.stringify({
+      model,
+      choices: [{
+        delta: {
+          tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        },
+      }],
+    })}\n\n` +
+    `data: ${JSON.stringify({
+      model,
+      choices: [{ delta: {}, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens },
+    })}\n\n` +
+    'data: [DONE]\n\n'
+  );
+}
+
+test('parseJudgeJson parses nested B02-style JSON intact (direct, fenced, with prose, stray braces, and escaped quotes)', () => {
+  const expected = {
+    results: [
+      { idx: 1, passed: true, reason: 'ok' },
+      { idx: 2, passed: false, reason: 'missing tag' },
+    ],
+  };
+
+  assert.deepEqual(parseJudgeJson(JSON.stringify(expected)), expected);
+
+  const fenced =
+    'Here is my evaluation of all criteria:\n```json\n' +
+    JSON.stringify(expected, null, 2) +
+    '\n```\nHope this helps!';
+  assert.deepEqual(parseJudgeJson(fenced), expected);
+
+  const noisy =
+    'Draft note { unclosed brace and {"draft": true}\n' +
+    'Final verdict: {"results": [{"idx": 1, "passed": true, "note": "saw \\"{braces}\\" ok"}, {"idx": 2, "passed": false, "note": "trailing } char"}]} done.';
+  const parsedNoisy = parseJudgeJson(noisy);
+  assert.ok(Array.isArray(parsedNoisy?.results), 'outer results array must not be truncated to inner object');
+  assert.equal(parsedNoisy.results.length, 2);
+  assert.equal(parsedNoisy.results[0].note, 'saw "{braces}" ok');
+  assert.equal(parsedNoisy.results[1].passed, false);
+
+  assert.equal(parseJudgeJson(''), null);
+  assert.equal(parseJudgeJson('no json here'), null);
+});
+
+test('runTurn auto-synthesizes final answer with tools:[] when hitting maxSteps on a tool call (and adds 0 calls for zero-tool arms)', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-maxsteps-synth-'));
+  const prevEnv = process.env.ACB_SYNTH_KEY;
+  process.env.ACB_SYNTH_KEY = 'sk-synth-mock';
+
+  try {
+    const observedRequests = [];
+    let callIdx = 0;
+    const mockFetch = async (_url, init) => {
+      callIdx += 1;
+      const body = JSON.parse(Buffer.from(init.body).toString('utf8'));
+      observedRequests.push(body);
+
+      if (callIdx <= 2) {
+        const sse = makeSseToolCall({
+          id: `tc_${callIdx}`,
+          name: 'lookup_note',
+          args: { key: `k${callIdx}` },
+        });
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      const sse = makeSseText('FINAL_SYNTHESIZED_ANSWER: k1=alpha, k2=beta');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    let lastSurfaceRole = null;
+    let r1Text = '';
+    const rec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        arms: [{ id: 'uncompressed', adapter: 'uncompressed' }],
+        manifest: { benchmarks: { B01: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+      },
+      benchId: 'B01',
+      taskId: 'maxsteps-finalize',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.synth.local/v1',
+        apiKeyEnv: 'ACB_SYNTH_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'uncompressed',
+      systemPrompt: 'Sys',
+      customTools: [
+        {
+          name: 'lookup_note',
+          description: 'Lookup key',
+          parameters: { type: 'object', properties: { key: { type: 'string' } } },
+          async execute(args) {
+            return `value_for_${args.key}`;
+          },
+        },
+      ],
+      wireFetchImpl: mockFetch,
+      episodeFn: async ({ session, runTurn }) => {
+        const r1 = await runTurn({
+          turnNum: 1,
+          phaseName: 'after-R1',
+          userText: 'Find k1 and k2 and answer.',
+          append: true,
+          maxSteps: 2,
+          enableHistoryTools: true,
+          autoCompactBeforeStep: false,
+        });
+        r1Text = r1.text;
+        const nodes = session.surface.nodes;
+        const lastEv = session.eventAt(nodes[nodes.length - 1]);
+        lastSurfaceRole = session.deriveEventMessage(lastEv)?.role ?? null;
+        return { passed: 1, total: 1, accuracyPct: 100 };
+      },
+    });
+
+    assert.equal(rec.status, 'completed', rec.errorMessage ?? 'failed');
+    assert.equal(r1Text, 'FINAL_SYNTHESIZED_ANSWER: k1=alpha, k2=beta');
+    assert.equal(rec.totalSteps, 3, '2 tool steps + 1 tools:[] finalization step');
+    assert.equal(lastSurfaceRole, 'assistant', 'session must end on assistant/message with zero dangling toolResult');
+    assert.equal(observedRequests.length, 3);
+    assert.ok(Array.isArray(observedRequests[0].tools) && observedRequests[0].tools.length > 0);
+    assert.equal(observedRequests[2].tools, undefined, 'finalization step must omit tools');
+    const lastSentMsg = observedRequests[2].messages.at(-1);
+    assert.equal(lastSentMsg.role, 'user');
+    assert.match(String(lastSentMsg.content), /Tool call step limit reached/i);
+
+    let zeroToolCalls = 0;
+    const recZero = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        arms: [{ id: 'uncompressed', adapter: 'uncompressed' }],
+        manifest: { benchmarks: { B01: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+      },
+      benchId: 'B01',
+      taskId: 'zero-tool-arm',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.synth.local/v1',
+        apiKeyEnv: 'ACB_SYNTH_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'uncompressed',
+      systemPrompt: 'Sys',
+      wireFetchImpl: async () => {
+        zeroToolCalls += 1;
+        return new Response(makeSseText('DIRECT_ANSWER'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      },
+      episodeFn: async ({ runTurn }) => {
+        const r = await runTurn({ turnNum: 1, phaseName: 'after-R1', userText: 'Hi', append: true, maxSteps: 8 });
+        assert.equal(r.text, 'DIRECT_ANSWER');
+        return { passed: 1, total: 1, accuracyPct: 100 };
+      },
+    });
+    assert.equal(recZero.totalSteps, 1);
+    assert.equal(zeroToolCalls, 1);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ACB_SYNTH_KEY;
+    else process.env.ACB_SYNTH_KEY = prevEnv;
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('maybeCompactDuringReplay performs rolling online compaction on 90K history with bounded peakMeterTokens and realistic geometric-mean R', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-rolling-replay-'));
+  const prevEnv = process.env.ACB_ROLLING_KEY;
+  process.env.ACB_ROLLING_KEY = 'sk-rolling-mock';
+
+  try {
+    const runRollingArm = async (armSpec) => {
+      const mockFetch = async (_url, init) => {
+        const body = JSON.parse(Buffer.from(init.body).toString('utf8'));
+        const charLen = JSON.stringify(body.messages ?? []).length;
+        const promptTokens = Math.max(500, Math.round(charLen / 4));
+        return new Response(makeSseText('{"ready":true}', { promptTokens }), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      };
+      return runIsolatedArm({
+        runConfig: {
+          outDir,
+          hostModules: null,
+          effectiveWindow: 200000,
+          maxTokens: 2048,
+          arms: [armSpec],
+          manifest: { benchmarks: { B01: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+        },
+        benchId: 'B01',
+        taskId: `rolling-${armSpec.id}`,
+        modelSpec: {
+          id: 'mock',
+          model: 'mock-1',
+          baseUrl: 'https://mock.rolling.local/v1',
+          apiKeyEnv: 'ACB_ROLLING_KEY',
+          contextWindow: 200000,
+          maxTokens: 2048,
+          reasoningEffort: 'none',
+          pricing: null,
+        },
+        armName: armSpec.id,
+        armSpec,
+        systemPrompt: 'Sys',
+        thresholdRatio: 0.14,
+        retainRatio: 0.03,
+        wireFetchImpl: mockFetch,
+        episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, modelSpec: mSpec }) => {
+          let turnNum = 1;
+          for (let i = 1; i <= 30; i++) {
+            const chunk = `Turn ${i} conversation detail token payload `.repeat(240);
+            appendSyntheticTurn(session, {
+              turn: turnNum++,
+              userText: chunk,
+              assistantText: `Ack turn ${i}. ${'summary detail '.repeat(80)}`,
+              modelSpec: mSpec,
+            });
+            await maybeCompactDuringReplay({ turnNum });
+          }
+          await runTurn({
+            turnNum: turnNum++,
+            phaseName: 'before-probe',
+            userText: 'Reply strictly with JSON: {"ready":true}',
+            append: false,
+            maxSteps: 1,
+            autoCompactBeforeStep: false,
+          });
+          await runTurn({
+            turnNum: turnNum++,
+            phaseName: 'after-R1',
+            userText: 'Final question.',
+            append: true,
+            maxSteps: 8,
+            autoCompactBeforeStep: true,
+          });
+          return { passed: 1, total: 1, accuracyPct: 100 };
+        },
+      });
+    };
+
+    for (const armSpec of [
+      { id: 'sliding-window', adapter: 'generic-fn', entry: 'sliding-window' },
+      { id: 'head-drop', adapter: 'head-drop' },
+    ]) {
+      const rec = await runRollingArm(armSpec);
+      assert.equal(rec.status, 'completed', `${armSpec.id}: ${rec.errorMessage ?? 'failed'}`);
+      assert.ok(rec.compactionCount >= 3, `${armSpec.id} expected >= 3 rolling compactions, got ${rec.compactionCount}`);
+      assert.ok(rec.replayCompactionCount >= 3, `${armSpec.id} expected replayCompactionCount >= 3, got ${rec.replayCompactionCount}`);
+      assert.ok(rec.peakMeterTokens < 45000, `${armSpec.id} peakMeterTokens should stay bounded near 28K threshold, got ${rec.peakMeterTokens}`);
+      assert.ok(rec.cumulativeHistoryTokens >= 80000, `${armSpec.id} cumulativeHistoryTokens should reflect ~90K raw history, got ${rec.cumulativeHistoryTokens}`);
+      assert.ok(
+        rec.compressionRatio > 1.5 && rec.compressionRatio < 12,
+        `${armSpec.id} expected realistic single-window geomean R in (1.5, 12), got ${rec.compressionRatio}`,
+      );
+      assert.match(String(rec.compressionRatioSource), /-geomean$/);
+    }
+
+    const wirePlugDir = path.join(outDir, 'mock-wire-intercept');
+    fs.mkdirSync(wirePlugDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(wirePlugDir, 'index.mjs'),
+      `export function apply(ctx) { ctx.tools.register({ name: 'wire_lookup', description: 'lookup', parameters: { type: 'object', properties: {} }, async execute() { return 'ok'; } }); }\n`,
+    );
+    const checkpointReqs = [];
+    const wireRec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        strictWindow: false,
+        arms: [{ id: 'wire-proxy-mock', adapter: 'dsh-plugin', entry: wirePlugDir, config: { standaloneHost: true, wireIntercept: true } }],
+        manifest: { benchmarks: { B01: { thresholdRatio: 0.14, retainRatio: 0.03 } } },
+      },
+      benchId: 'B01',
+      taskId: 'rolling-wire-intercept',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.rolling.local/v1',
+        apiKeyEnv: 'ACB_ROLLING_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'wire-proxy-mock',
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.14,
+      retainRatio: 0.03,
+      wireFetchImpl: async (_url, init) => {
+        const body = JSON.parse(Buffer.from(init.body).toString('utf8'));
+        const lastTxt = String(body.messages?.at(-1)?.content ?? '');
+        if (lastTxt.includes('Thanks for sharing those details')) {
+          checkpointReqs.push(body);
+          const tok = checkpointReqs.length % 2 === 1 ? 28000 : 7000;
+          return new Response(makeSseText('Noted, ready to continue.', { promptTokens: tok }), {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          });
+        }
+        assert.ok(!lastTxt.includes('"ready":true'), 'before-probe should be skipped after wireIntercept replay checkpoints');
+        return new Response(makeSseText('Final answer.', { promptTokens: 7000 }), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+      episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, modelSpec: mSpec }) => {
+        let turnNum = 1;
+        for (let i = 1; i <= 30; i++) {
+          const chunk = `Turn ${i} conversation detail token payload `.repeat(240);
+          appendSyntheticTurn(session, {
+            turn: turnNum++,
+            userText: chunk,
+            assistantText: `Ack turn ${i}. ${'summary detail '.repeat(80)}`,
+            modelSpec: mSpec,
+          });
+          await maybeCompactDuringReplay({ turnNum });
+        }
+        await runTurn({
+          turnNum: turnNum++,
+          phaseName: 'before-probe',
+          userText: 'Reply strictly with JSON: {"ready":true}',
+          append: false,
+          maxSteps: 1,
+          autoCompactBeforeStep: false,
+        });
+        await runTurn({
+          turnNum: turnNum++,
+          phaseName: 'after-R1',
+          userText: 'Final question.',
+          append: true,
+          maxSteps: 8,
+          autoCompactBeforeStep: true,
+        });
+        return { passed: 1, total: 1, accuracyPct: 100 };
+      },
+    });
+
+    assert.equal(wireRec.status, 'completed', wireRec.errorMessage ?? 'failed');
+    assert.ok(checkpointReqs.length >= 4, `Expected >= 4 replay-checkpoint probes on 90K history, got ${checkpointReqs.length}`);
+    for (const req of checkpointReqs) {
+      assert.equal(req.max_tokens, 2048, 'replay-checkpoint must preserve modelSpec.maxTokens');
+      assert.ok(Array.isArray(req.tools) && req.tools.length > 0, 'replay-checkpoint must carry active tools like main chat');
+      assert.ok(req.tools.some((t) => (t.function?.name ?? t.name) === 'wire_lookup'));
+    }
+    assert.equal(wireRec.compressionRatio, 4, 'wire-intercept R must use real 28K->7K wireDrops (4.0x), ignoring any skipped probe');
+    assert.equal(wireRec.compressionRatioSource, 'wire-drop-geomean');
+  } finally {
+    if (prevEnv === undefined) delete process.env.ACB_ROLLING_KEY;
+    else process.env.ACB_ROLLING_KEY = prevEnv;
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('naive-summary enforces maxTokens >= 4096 with targetSummaryTokens prompt guidance and retries on max-tokens truncation', async () => {
+  const msgs = [
+    { role: 'system', content: [{ type: 'text', text: 'System rules' }] },
+  ];
+  for (let i = 1; i <= 6; i++) {
+    msgs.push({ role: 'user', content: [{ type: 'text', text: `Turn ${i}: ${'context '.repeat(120)}` }] });
+    msgs.push({ role: 'assistant', content: [{ type: 'text', text: `Ack ${i}.` }] });
+  }
+
+  // Case 1: small droppedTokens (~1,500 -> targetSummaryTokens ~300) still allocates maxTokens >= 4096 and retries on truncation
+  const calls1 = [];
+  const out1 = await naiveSummaryCompact({
+    messages: msgs,
+    retainTokens: 400,
+    estimateTokens: estimateFullMessageTokens,
+    callModel: async (req) => {
+      calls1.push(req);
+      if (calls1.length === 1) {
+        return { text: '', finishReason: 'length' };
+      }
+      return { text: 'Compact recovered summary.', finishReason: 'stop' };
+    },
+  });
+
+  assert.equal(calls1.length, 2, 'empty/truncated first call must retry once with larger budget');
+  assert.ok(calls1[0].maxTokens >= 4096, `Expected maxTokens >= 4096, got ${calls1[0].maxTokens}`);
+  assert.equal(calls1[0].reasoningEffort, 'low');
+  assert.match(
+    calls1[0].messages[1].content[0].text,
+    new RegExp(`~${out1.targetSummaryTokens} tokens, roughly 1/5 of the original history`),
+  );
+  assert.ok(calls1[1].maxTokens >= 8192);
+  assert.match(out1.messages[1].content[0].text, /Compact recovered summary\./);
+
+  // Case 2: INCOMPLETE: max-tokens thrown error triggers retry and succeeds
+  let attempt2 = 0;
+  const out2 = await naiveSummaryCompact({
+    messages: msgs,
+    retainTokens: 400,
+    estimateTokens: estimateFullMessageTokens,
+    callModel: async (req) => {
+      attempt2 += 1;
+      if (attempt2 === 1) throw new Error('INCOMPLETE: max-tokens reached during reasoning');
+      assert.ok(req.maxTokens >= 8192);
+      return { text: 'Summary after error retry.' };
+    },
+  });
+  assert.equal(attempt2, 2);
+  assert.match(out2.messages[1].content[0].text, /Summary after error retry\./);
+});
+
+test('report.md, report.html, and summary.json emit [CACHE_ROUTING_NOISE] when uncompressed R2-R6 < 50% and suppress when healthy', () => {
+  const outNoisyEn = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-noise-en-'));
+  const outNoisyZh = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-noise-zh-'));
+  const outClean = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-noise-clean-'));
+
+  try {
+    const noisyB01 = summarizeBenchmarkRecords('B01', [
+      { taskId: 't1', modelId: 'm-jitter', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100, R1Pct: 20, R2ToR6SteadyPct: 24.5 },
+      { taskId: 't1', modelId: 'm-jitter', arm: 'dsh-basic', status: 'completed', passed: 1, total: 1, accuracyPct: 100, compactionTriggered: true, compressionRatio: 3.2, R1Pct: 18, R2ToR6SteadyPct: 22.0 },
+    ], { armOrder: ['uncompressed', 'dsh-basic'] });
+
+    const repEn = generateReport({
+      outDir: outNoisyEn,
+      benchmarks: { B01: noisyB01 },
+      runConfig: { profile: 'core', noDsh: false },
+      charts: true,
+      lang: 'en',
+    });
+    const repZh = generateReport({
+      outDir: outNoisyZh,
+      benchmarks: { B01: noisyB01 },
+      runConfig: { profile: 'core', noDsh: false },
+      charts: true,
+      lang: 'zh',
+    });
+
+    for (const rep of [repEn, repZh]) {
+      const md = fs.readFileSync(rep.reportPath, 'utf8');
+      const html = fs.readFileSync(rep.reportHtmlPath, 'utf8');
+      const sum = JSON.parse(fs.readFileSync(rep.summaryPath, 'utf8'));
+      assert.match(md, /\[CACHE_ROUTING_NOISE\]/);
+      assert.match(md, /24\.5%/);
+      assert.match(html, /CACHE_ROUTING_NOISE/);
+      assert.equal(sum.cacheRoutingNoise, true);
+      assert.equal(sum.cacheRoutingNoiseByModel['m-jitter'].detected, true);
+      assert.equal(sum.cacheRoutingNoiseByModel['m-jitter'].uncompressedMeanR2ToR6Pct, 24.5);
+    }
+
+    const cleanB01 = summarizeBenchmarkRecords('B01', [
+      { taskId: 't1', modelId: 'm-clean', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100, R1Pct: 88, R2ToR6SteadyPct: 94.2 },
+      { taskId: 't1', modelId: 'm-clean', arm: 'dsh-basic', status: 'completed', passed: 1, total: 1, accuracyPct: 100, compactionTriggered: true, compressionRatio: 3.2, R1Pct: 70, R2ToR6SteadyPct: 91.0 },
+    ], { armOrder: ['uncompressed', 'dsh-basic'] });
+
+    const repHealthy = generateReport({
+      outDir: outClean,
+      benchmarks: { B01: cleanB01 },
+      runConfig: { profile: 'core', noDsh: false },
+      charts: true,
+      lang: 'en',
+    });
+    const mdHealthy = fs.readFileSync(repHealthy.reportPath, 'utf8');
+    const sumHealthy = JSON.parse(fs.readFileSync(repHealthy.summaryPath, 'utf8'));
+    assert.doesNotMatch(mdHealthy, /\[CACHE_ROUTING_NOISE\]/);
+    assert.equal(sumHealthy.cacheRoutingNoise, false);
+    assert.equal(sumHealthy.cacheRoutingNoiseByModel['m-clean'].detected, false);
+  } finally {
+    fs.rmSync(outNoisyEn, { recursive: true, force: true });
+    fs.rmSync(outNoisyZh, { recursive: true, force: true });
+    fs.rmSync(outClean, { recursive: true, force: true });
+  }
+});
+
+test('POST_COMPACTION_BUDGET_DRIFT audits oversized post-compaction contexts, emits report/HTML warnings, shows Avg After Tok, and bars drifting arms from Pareto Frontier', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-budget-drift-'));
+  const repDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-budget-drift-rep-'));
+  const prevEnv = process.env.ACB_DRIFT_KEY;
+  process.env.ACB_DRIFT_KEY = 'sk-drift-mock';
+
+  try {
+    // 1. Live record-level detection: Rule A (after > 1.15 * thr) & Rule B (replayPeak > 1.75 * thr)
+    const plugPath = path.join(outDir, 'passthrough-compactor.mjs');
+    fs.writeFileSync(
+      plugPath,
+      `export async function compact({ messages, config }) {\n` +
+      `  const sys = messages.filter((m) => m.role === 'system');\n` +
+      `  if (config?.oversized) {\n` +
+      `    return { messages: [...sys, { role: 'user', content: [{ type: 'text', text: 'oversized summary '.repeat(2600) }] }, ...messages.slice(-1)], compacted: true };\n` +
+      `  }\n` +
+      `  return { messages: [...sys, { role: 'user', content: [{ type: 'text', text: 'Compressed summary' }] }], compacted: true };\n` +
+      `}\n`,
+    );
+
+    const runMock = async ({ armId, oversized = false, beforeTok, afterTok, replayPeak = null }) => runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        strictWindow: false,
+        arms: [{ id: armId, adapter: 'generic-fn', entry: plugPath, config: { oversized } }],
+        manifest: { benchmarks: { B12: { thresholdRatio: 0.04, retainRatio: 0.01 } } },
+      },
+      benchId: 'B12',
+      taskId: `bd-${armId}`,
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.drift.local/v1',
+        apiKeyEnv: 'ACB_DRIFT_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: armId,
+      armSpec: { id: armId, adapter: 'generic-fn', entry: plugPath, config: { oversized } },
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.04, // alignedThresholdTokens = 8000
+      retainRatio: 0.01,
+      wireFetchImpl: async (_url, init) => {
+        const body = JSON.parse(Buffer.from(init.body).toString('utf8'));
+        const txt = String(body.messages?.at(-1)?.content ?? '');
+        const tok = txt.includes('"ready":true')
+          ? (replayPeak ?? beforeTok)
+          : afterTok;
+        return new Response(makeSseText('OK', { promptTokens: tok }), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+      episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, triggerCompactionIfNeeded }) => {
+        if (replayPeak !== null) {
+          appendSyntheticTurn(session, { turn: 1, userText: 'fill '.repeat(400), assistantText: 'ack', modelSpec: { model: 'mock-1' } });
+          await maybeCompactDuringReplay({ turnNum: 1 });
+        }
+        await runTurn({ turnNum: 2, phaseName: 'before-probe', userText: 'Reply strictly with JSON: {"ready":true}', append: false, maxSteps: 1, autoCompactBeforeStep: false });
+        // ~12.5K tokens synthetic turn so oversized=true leaves > 11K after compaction (> 1.15 * 8K = 9.2K)
+        appendSyntheticTurn(session, { turn: 3, userText: 'large context '.repeat(3500), assistantText: 'ack '.repeat(400), modelSpec: { model: 'mock-1' } });
+        await triggerCompactionIfNeeded('pressure');
+        await runTurn({ turnNum: 4, phaseName: 'after-R1', userText: 'Answer', append: true, maxSteps: 2, autoCompactBeforeStep: true });
+        return { passed: 100, total: 100, accuracyPct: 100 };
+      },
+    });
+
+    const driftingRec = await runMock({
+      armId: 'overweight-arm',
+      oversized: true,
+      beforeTok: 20000,
+      afterTok: 15400,
+      replayPeak: 18000, // > 1.75 * 8000 = 14000
+    });
+    assert.equal(driftingRec.status, 'completed', driftingRec.errorMessage ?? 'failed');
+    assert.ok(driftingRec.postCompactionBudgetDrift, 'expected postCompactionBudgetDrift to be populated');
+    assert.equal(driftingRec.postCompactionBudgetDrift.code, 'POST_COMPACTION_BUDGET_DRIFT');
+    assert.ok(driftingRec.postCompactionBudgetDrift.reasons.includes('POST_COMPACTION_OVER_THRESHOLD'));
+    assert.ok(driftingRec.postCompactionBudgetDrift.reasons.includes('REPLAY_PEAK_OVER_WINDOW'));
+
+    const compliantRec = await runMock({
+      armId: 'lean-arm',
+      beforeTok: 12000,
+      afterTok: 3600,
+    });
+    assert.equal(compliantRec.status, 'completed', compliantRec.errorMessage ?? 'failed');
+    assert.equal(compliantRec.postCompactionBudgetDrift, null);
+
+    // 2. Enforce-hard-wire-cap test: oversized non-uncompressed request receives HTTP 400 context_length_exceeded
+    const hardCapRec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        enforceHardWireCap: true,
+        arms: [{ id: 'lean-arm', adapter: 'generic-fn', entry: plugPath }],
+        manifest: { benchmarks: { B12: { thresholdRatio: 0.04, retainRatio: 0.01 } } },
+      },
+      benchId: 'B12',
+      taskId: 'hard-cap-exceed',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.drift.local/v1',
+        apiKeyEnv: 'ACB_DRIFT_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'lean-arm',
+      armSpec: { id: 'lean-arm', adapter: 'generic-fn', entry: plugPath },
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.04, // thr=8000, hardCap = 14400
+      retainRatio: 0.01,
+      wireFetchImpl: async () => {
+        throw new Error('upstream fetch should NOT be called when hardWireCap blocks payload');
+      },
+      episodeFn: async ({ runTurn }) => {
+        await runTurn({
+          turnNum: 1,
+          phaseName: 'after-R1',
+          userText: 'HUGE '.repeat(14000), // ~17.5k tokens > 14.4k cap
+          append: true,
+          maxSteps: 1,
+          autoCompactBeforeStep: false,
+        });
+        return { passed: 100, total: 100, accuracyPct: 100 };
+      },
+    });
+    assert.equal(hardCapRec.status, 'failed');
+    assert.equal(hardCapRec.errorCode, 'CONTEXT_LENGTH_EXCEEDED');
+
+    // 3. Report & Pareto Frontier test: higher-scoring overweight arm cannot steal Frontier from compliant arm
+    const b11 = summarizeBenchmarkRecords('B11', [
+      { taskId: 't1', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
+      { taskId: 't2', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
+      {
+        taskId: 't1', modelId: 'm1', arm: 'overweight-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 16200, peakWireInputTokens: 25000, replayHookUsed: true,
+      },
+      {
+        taskId: 't2', modelId: 'm1', arm: 'overweight-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 15800, peakWireInputTokens: 24000, replayHookUsed: true,
+      },
+      {
+        taskId: 't1', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4800, peakWireInputTokens: 12500, replayHookUsed: true,
+      },
+      {
+        taskId: 't2', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 0, total: 1, accuracyPct: 0,
+        compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4900, peakWireInputTokens: 12300, replayHookUsed: true,
+      },
+    ], { armOrder: ['uncompressed', 'overweight-arm', 'compliant-arm'] });
+
+    const rep = generateReport({
+      outDir: repDir,
+      benchmarks: { B11: b11 },
+      runConfig: { profile: 'core', noDsh: true },
+      charts: true,
+      lang: 'zh',
+    });
+
+    const md = fs.readFileSync(rep.reportPath, 'utf8');
+    const html = fs.readFileSync(rep.reportHtmlPath, 'utf8');
+    const sum = JSON.parse(fs.readFileSync(rep.summaryPath, 'utf8'));
+
+    assert.match(md, /平均压后 Tok/);
+    assert.match(md, /16\.0k/);
+    assert.match(md, /4\.8k/);
+    assert.match(md, /POST_COMPACTION_BUDGET_DRIFT/);
+    assert.match(md, /\[预算漂移\]/);
+    assert.match(html, /POST_COMPACTION_BUDGET_DRIFT/);
+    assert.match(html, /avgAfterTok/);
+
+    const lb = sum.leaderboard.m1;
+    const overRow = lb.find((r) => r.armName === 'overweight-arm');
+    const cleanRow = lb.find((r) => r.armName === 'compliant-arm');
+    assert.equal(overRow.isBudgetDrift, true);
+    assert.equal(overRow.paretoOptimal, false);
+    assert.equal(cleanRow.isBudgetDrift, false);
+    assert.equal(cleanRow.paretoOptimal, true);
+    assert.equal(cleanRow.avgAfterTokens, 4850);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ACB_DRIFT_KEY;
+    else process.env.ACB_DRIFT_KEY = prevEnv;
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.rmSync(repDir, { recursive: true, force: true });
+  }
+});
+
+test('interpolateTemplate supports generic {{num}}, {{scale}}, and {{clampScale}} across benchmark thresholds', () => {
+  const tpl = {
+    port: '{{num:port}}',
+    upstream: 'http://127.0.0.1:{{wirePort}}',
+    compress: {
+      modelContextLimit: '{{num:modelContextLimit}}',
+      scaledRaw: '{{scale:thresholdTokens:0.25}}',
+      nudgeGrowthTokens: '{{clampScale:thresholdTokens:0.2:512:6000}}',
+      minPressureBenefitTokens: '{{clampScale:thresholdTokens:0.05:256:1200}}',
+      nestedArr: ['prefix-{{clampScale:thresholdTokens:0.1:256:3000}}', { inner: '{{scale:retainTokens:1.5}}' }],
+    },
+  };
+
+  // B12-scale small window (8K)
+  const small = interpolateTemplate(tpl, { port: 9101, wirePort: 9202, modelContextLimit: 17778, thresholdTokens: 8000, retainTokens: 2000 });
+  assert.equal(small.port, 9101);
+  assert.equal(small.upstream, 'http://127.0.0.1:9202');
+  assert.equal(small.compress.modelContextLimit, 17778);
+  assert.equal(small.compress.scaledRaw, 2000);
+  assert.equal(small.compress.nudgeGrowthTokens, 1600);
+  assert.equal(small.compress.minPressureBenefitTokens, 400);
+  assert.equal(small.compress.nestedArr[0], 'prefix-800');
+  assert.equal(small.compress.nestedArr[1].inner, 3000);
+
+  // Min-clamp check on very small threshold (1K -> 200 < 512 => 512)
+  const tiny = interpolateTemplate(tpl, { port: 9101, wirePort: 9202, modelContextLimit: 2222, thresholdTokens: 1000, retainTokens: 250 });
+  assert.equal(tiny.compress.nudgeGrowthTokens, 512);
+  assert.equal(tiny.compress.minPressureBenefitTokens, 256);
+
+  // Max-clamp check on large window (60K -> 12K > 6000 => 6000)
+  const large = interpolateTemplate(tpl, { port: 9101, wirePort: 9202, modelContextLimit: 133333, thresholdTokens: 60000, retainTokens: 15000 });
+  assert.equal(large.compress.scaledRaw, 15000);
+  assert.equal(large.compress.nudgeGrowthTokens, 6000);
+  assert.equal(large.compress.minPressureBenefitTokens, 1200);
+  assert.equal(large.compress.nestedArr[0], 'prefix-3000');
+});
+
+test('estimateTextTokens & estimateFullMessageTokens apply CJK-aware weights (1.2x CJK, 0.85x punct, 0.30x ASCII)', () => {
+  // 12 CJK chars (14.4) + 2 CJK punct chars (1.7) => ceil(16.1) = 17
+  const zhSample = '今天天气真不错，适合喝咖啡。';
+  assert.equal(estimateTextTokens(zhSample), 17);
+  // 40 ASCII chars * 0.30 = 12
+  assert.equal(estimateTextTokens('a'.repeat(40)), 12);
+
+  const zhMsgTok = estimateFullMessageTokens({
+    role: 'user',
+    content: [{ type: 'text', text: '测试中文长度'.repeat(100) }], // 600 CJK chars -> 720 tokens (+8 overhead = 728)
+  });
+  assert.equal(zhMsgTok, 728);
+});
+
+test('strict-window defaults to true, rejects oversized non-uncompressed requests with 400 context_length_exceeded, exempts uncompressed/compaction/before-probe, and emits WINDOW_OVERFLOW alerts', async () => {
+  const defaultCfg = resolveBenchmarkConfig({ model: 'gpt-4.1' });
+  assert.equal(defaultCfg.strictWindow, true);
+  const disabledCfg = resolveBenchmarkConfig({ model: 'gpt-4.1', 'no-strict-window': true });
+  assert.equal(disabledCfg.strictWindow, false);
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-strict-win-'));
+  const repDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-strict-win-rep-'));
+  const prevEnv = process.env.ACB_STRICT_KEY;
+  process.env.ACB_STRICT_KEY = 'sk-strict-mock';
+
+  try {
+    // 1. Default strictWindow=true rejects oversized main chat request (> round(8000/0.8)*1.08 = 10800) without calling upstream
+    const compactorPath = path.join(outDir, 'noop-compactor.mjs');
+    fs.writeFileSync(
+      compactorPath,
+      'export async function compact({ messages }) { return { messages, compacted: false }; }\n',
+    );
+    let upstreamHitsOnReject = 0;
+    const rejectedRec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        arms: [{ id: 'noop-comp', adapter: 'generic-fn', entry: compactorPath }],
+        manifest: { benchmarks: { B12: { thresholdRatio: 0.04, retainRatio: 0.01 } } },
+      },
+      benchId: 'B12',
+      taskId: 'strict-reject',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.strict.local/v1',
+        apiKeyEnv: 'ACB_STRICT_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'noop-comp',
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.04, // alignedThreshold=8000, strictWindowLimit=10000, hardRejectTokens=10800
+      retainRatio: 0.01,
+      wireFetchImpl: async () => {
+        upstreamHitsOnReject += 1;
+        return new Response(makeSseText('OK', { promptTokens: 500 }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      },
+      episodeFn: async ({ runTurn }) => {
+        // before-probe is exempt even if message is large; after-R1 > 10800 CJK tokens is rejected locally
+        await runTurn({ turnNum: 1, phaseName: 'before-probe', userText: '测试'.repeat(6000), append: false, maxSteps: 1, autoCompactBeforeStep: false });
+        await runTurn({ turnNum: 2, phaseName: 'after-R1', userText: '测试'.repeat(6000), append: true, maxSteps: 1, autoCompactBeforeStep: false });
+        return { passed: 100, total: 100, accuracyPct: 100 };
+      },
+    });
+    assert.equal(upstreamHitsOnReject, 1, 'before-probe must be exempt (1 upstream hit), oversized after-R1 must be blocked before upstream');
+    assert.equal(rejectedRec.status, 'failed');
+    assert.equal(rejectedRec.errorCode, 'CONTEXT_LENGTH_EXCEEDED');
+
+    // 2. Uncompressed arm is exempt even on oversized requests
+    let uncompHits = 0;
+    const uncompRec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        arms: [{ id: 'uncompressed', adapter: 'uncompressed' }],
+        manifest: { benchmarks: { B12: { thresholdRatio: 0.04, retainRatio: 0.01 } } },
+      },
+      benchId: 'B12',
+      taskId: 'strict-exempt-uncompressed',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.strict.local/v1',
+        apiKeyEnv: 'ACB_STRICT_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'uncompressed',
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.04,
+      retainRatio: 0.01,
+      wireFetchImpl: async () => {
+        uncompHits += 1;
+        return new Response(makeSseText('OK', { promptTokens: 25000 }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      },
+      episodeFn: async ({ runTurn }) => {
+        await runTurn({ turnNum: 1, phaseName: 'after-R1', userText: '测试'.repeat(6000), append: true, maxSteps: 1, autoCompactBeforeStep: false });
+        return { passed: 100, total: 100, accuracyPct: 100 };
+      },
+    });
+    assert.equal(uncompRec.status, 'completed');
+    assert.equal(uncompHits, 1);
+    assert.equal(uncompRec.windowOverflowCount, 0);
+
+    // 3. Allowed request whose upstream returns usage.inputTokens > strictWindowLimit * 1.12 records windowOverflowCount & emits WINDOW_OVERFLOW
+    const overflowRec = await runIsolatedArm({
+      runConfig: {
+        outDir,
+        hostModules: null,
+        effectiveWindow: 200000,
+        maxTokens: 2048,
+        arms: [{ id: 'noop-comp', adapter: 'generic-fn', entry: compactorPath }],
+        manifest: { benchmarks: { B12: { thresholdRatio: 0.04, retainRatio: 0.01 } } },
+      },
+      benchId: 'B12',
+      taskId: 'strict-overflow-usage',
+      modelSpec: {
+        id: 'mock',
+        model: 'mock-1',
+        baseUrl: 'https://mock.strict.local/v1',
+        apiKeyEnv: 'ACB_STRICT_KEY',
+        contextWindow: 200000,
+        maxTokens: 2048,
+        reasoningEffort: 'none',
+        pricing: null,
+      },
+      armName: 'noop-comp',
+      systemPrompt: 'Sys',
+      thresholdRatio: 0.04, // strictLimit = 10000, overflow > 11200
+      retainRatio: 0.01,
+      wireFetchImpl: async () => new Response(makeSseText('OK', { promptTokens: 13500 }), { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+      episodeFn: async ({ runTurn }) => {
+        await runTurn({ turnNum: 1, phaseName: 'after-R1', userText: 'Short question', append: true, maxSteps: 1, autoCompactBeforeStep: false });
+        return { passed: 100, total: 100, accuracyPct: 100 };
+      },
+    });
+    assert.equal(overflowRec.status, 'completed');
+    assert.equal(overflowRec.strictWindowLimit, 10000);
+    assert.equal(overflowRec.windowOverflowCount, 1);
+
+    const b12Sum = summarizeBenchmarkRecords('B12', [
+      { ...uncompRec, taskId: 't1', arm: 'uncompressed' },
+      { ...overflowRec, taskId: 't1', arm: 'noop-comp' },
+    ], { armOrder: ['uncompressed', 'noop-comp'] });
+    const rep = generateReport({ outDir: repDir, benchmarks: { B12: b12Sum }, runConfig: { profile: 'core', noDsh: true }, charts: true, lang: 'zh' });
+    const md = fs.readFileSync(rep.reportPath, 'utf8');
+    const html = fs.readFileSync(rep.reportHtmlPath, 'utf8');
+    assert.match(md, /WINDOW_OVERFLOW/);
+    assert.match(html, /WINDOW_OVERFLOW/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ACB_STRICT_KEY;
+    else process.env.ACB_STRICT_KEY = prevEnv;
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.rmSync(repDir, { recursive: true, force: true });
+  }
+});
+
+test('runConcurrentJobs dynamicPerModelMax splits active throttle across remainingModels and grants full maxGlobal after one model finishes', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-dyn-conc-'));
+  const resultsDir = path.join(outDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const cfgPath = path.join(outDir, 'resolved-config.json');
+  fs.writeFileSync(cfgPath, '{}', 'utf8');
+
+  const mA = { id: 'm-a', model: 'm-a' };
+  const mB = { id: 'm-b', model: 'm-b' };
+  const armSpec = { id: 'comp-a', adapter: 'sliding-window' };
+
+  try {
+    const active = { 'm-a': 0, 'm-b': 0 };
+    const peak = { 'm-a': 0, 'm-b': 0 };
+    const jobs = [
+      ...Array.from({ length: 4 }, (_, i) => ({ benchId: 'B01', taskId: `b-${i}`, modelSpec: mB, armSpec, workerPath: 'w.mjs' })),
+      ...Array.from({ length: 16 }, (_, i) => ({ benchId: 'B01', taskId: `a-${i}`, modelSpec: mA, armSpec, workerPath: 'w.mjs' })),
+    ];
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 12,
+        jobRetries: 0,
+        budget: null,
+        models: [mA, mB],
+        manifest: { benchmarks: { B01: { requiresDocker: false } } },
+      },
+      configFilePath: cfgPath,
+      jobs,
+      spawnFn: async ({ job }) => {
+        const mid = job.modelSpec.id;
+        active[mid] += 1;
+        peak[mid] = Math.max(peak[mid], active[mid]);
+        await new Promise((r) => setTimeout(r, mid === 'm-b' ? 10 : 40));
+        fs.appendFileSync(path.join(resultsDir, 'B01.jsonl'), JSON.stringify({
+          benchId: 'B01', taskId: job.taskId, modelId: mid, arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        active[mid] -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.equal(peak['m-a'], 12, `Remaining model must scale up to full concurrency=12 once m-b finishes, got ${peak['m-a']}`);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+

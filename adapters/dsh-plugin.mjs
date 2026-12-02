@@ -27,14 +27,50 @@ function allocateFreePort() {
   });
 }
 
-function interpolateTemplate(val, vars) {
+export function interpolateTemplate(val, vars) {
+  const evalScale = (varName, factorStr) => {
+    const base = Number(vars[varName]);
+    const factor = Number(factorStr);
+    return Number.isFinite(base) && Number.isFinite(factor) ? Math.round(base * factor) : 0;
+  };
+  const evalClampScale = (varName, factorStr, minStr, maxStr) => {
+    const base = Number(vars[varName]);
+    const factor = Number(factorStr);
+    const loRaw = Number(minStr);
+    const hiRaw = Number(maxStr);
+    if (!Number.isFinite(base) || !Number.isFinite(factor)) return 0;
+    let out = Math.round(base * factor);
+    if (Number.isFinite(loRaw) && Number.isFinite(hiRaw)) {
+      const lo = Math.min(loRaw, hiRaw);
+      const hi = Math.max(loRaw, hiRaw);
+      out = Math.max(lo, Math.min(hi, out));
+    } else if (Number.isFinite(loRaw)) {
+      out = Math.max(loRaw, out);
+    } else if (Number.isFinite(hiRaw)) {
+      out = Math.min(hiRaw, out);
+    }
+    return out;
+  };
+
   if (typeof val === 'string') {
-    const numMatch = /^\{\{num:([a-zA-Z0-9_]+)\}\}$/.exec(val.trim());
+    const trimmed = val.trim();
+    const numMatch = /^\{\{num:([a-zA-Z0-9_]+)\}\}$/.exec(trimmed);
     if (numMatch) {
       const n = Number(vars[numMatch[1]]);
       return Number.isFinite(n) ? n : 0;
     }
-    return val.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, k) => String(vars[k] ?? ''));
+    const scaleMatch = /^\{\{scale:([a-zA-Z0-9_]+):(-?\d+(?:\.\d+)?)\}\}$/.exec(trimmed);
+    if (scaleMatch) {
+      return evalScale(scaleMatch[1], scaleMatch[2]);
+    }
+    const clampScaleMatch = /^\{\{clampScale:([a-zA-Z0-9_]+):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)\}\}$/.exec(trimmed);
+    if (clampScaleMatch) {
+      return evalClampScale(clampScaleMatch[1], clampScaleMatch[2], clampScaleMatch[3], clampScaleMatch[4]);
+    }
+    return val
+      .replace(/\{\{clampScale:([a-zA-Z0-9_]+):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)\}\}/g, (_, k, f, mn, mx) => String(evalClampScale(k, f, mn, mx)))
+      .replace(/\{\{scale:([a-zA-Z0-9_]+):(-?\d+(?:\.\d+)?)\}\}/g, (_, k, f) => String(evalScale(k, f)))
+      .replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, k) => String(vars[k] ?? ''));
   }
   if (Array.isArray(val)) {
     return val.map((item) => interpolateTemplate(item, vars));

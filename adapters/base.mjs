@@ -53,6 +53,36 @@ export function releasePluginProcessLock(id) {
 }
 
 /**
+ * CJK-aware text token estimator (prevents 4x Chinese underestimation vs plain chars/4).
+ */
+export function estimateTextTokens(text) {
+  const s = String(text ?? '');
+  if (!s) return 0;
+  let totalHundredths = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (
+      (code >= 0x4E00 && code <= 0x9FFF) ||
+      (code >= 0x3400 && code <= 0x4DBF) ||
+      (code >= 0xF900 && code <= 0xFAFF) ||
+      (code >= 0x3040 && code <= 0x30FF) ||
+      (code >= 0xAC00 && code <= 0xD7AF)
+    ) {
+      totalHundredths += 120;
+    } else if (
+      (code >= 0x3000 && code <= 0x303F) ||
+      (code >= 0xFF00 && code <= 0xFFEF) ||
+      (code >= 0x2010 && code <= 0x203F)
+    ) {
+      totalHundredths += 85;
+    } else {
+      totalHundredths += 30;
+    }
+  }
+  return Math.ceil(totalHundredths / 100);
+}
+
+/**
  * Full-content-block heuristic token counter aligned across all adapters and engines.
  */
 export function estimateFullMessageTokens(msg) {
@@ -62,28 +92,28 @@ export function estimateFullMessageTokens(msg) {
     const blocks = Array.isArray(content) ? content : [];
     if (blocks.length === 0) {
       const s = typeof content === 'string' ? content : '';
-      return s ? Math.ceil(s.length / HOST_CHARS_PER_TOKEN) + HOST_ROLE_OVERHEAD : 0;
+      return s ? estimateTextTokens(s) + HOST_ROLE_OVERHEAD : 0;
     }
-    let chars = 0;
+    let tok = 0;
     for (const b of blocks) {
       if (!b || typeof b !== 'object') continue;
-      chars += b.type === 'text' ? String(b.text ?? '').length : JSON.stringify(b).length;
+      tok += estimateTextTokens(b.type === 'text' ? String(b.text ?? '') : JSON.stringify(b));
     }
-    return Math.ceil(chars / HOST_CHARS_PER_TOKEN) + HOST_ROLE_OVERHEAD;
+    return tok + HOST_ROLE_OVERHEAD;
   }
   if (!Array.isArray(content)) {
     const s = typeof content === 'string' ? content : JSON.stringify(content ?? '');
-    const body = s.length === 0 ? 0 : Math.ceil(s.length / HOST_CHARS_PER_TOKEN) + HOST_BLOCK_OVERHEAD;
+    const body = s.length === 0 ? 0 : estimateTextTokens(s) + HOST_BLOCK_OVERHEAD;
     return body + HOST_ROLE_OVERHEAD;
   }
   let tokens = 0;
   for (const block of content) {
     if (!block || typeof block !== 'object') continue;
     if (block.type === 'text') {
-      tokens += Math.ceil(String(block.text ?? '').length / HOST_CHARS_PER_TOKEN) + HOST_BLOCK_OVERHEAD;
+      tokens += estimateTextTokens(String(block.text ?? '')) + HOST_BLOCK_OVERHEAD;
     } else if (block.type === 'reasoning' || block.type === 'thinking') {
       const rt = block.text ?? block.thinking ?? block.reasoning ?? '';
-      tokens += Math.ceil(String(rt).length / HOST_CHARS_PER_TOKEN) + HOST_BLOCK_OVERHEAD;
+      tokens += estimateTextTokens(String(rt)) + HOST_BLOCK_OVERHEAD;
     } else if (block.type === 'tool-call' || block.type === 'toolCall' || block.type === 'tool_use') {
       const name = typeof block.name === 'string'
         ? block.name
@@ -91,11 +121,11 @@ export function estimateFullMessageTokens(msg) {
       const rawArgs = block.arguments ?? block.args ?? block.input ?? '';
       const argsStr = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs);
       tokens +=
-        Math.ceil(name.length / HOST_CHARS_PER_TOKEN) +
-        Math.ceil(argsStr.length / HOST_CHARS_PER_TOKEN) +
+        estimateTextTokens(name) +
+        estimateTextTokens(argsStr) +
         HOST_BLOCK_OVERHEAD;
     } else {
-      tokens += Math.ceil(JSON.stringify(block).length / HOST_CHARS_PER_TOKEN) + HOST_BLOCK_OVERHEAD;
+      tokens += estimateTextTokens(JSON.stringify(block)) + HOST_BLOCK_OVERHEAD;
     }
   }
   return tokens + HOST_ROLE_OVERHEAD;
@@ -106,7 +136,7 @@ export function estimateFullMessageTokens(msg) {
  */
 export function estimateToolDefsTokens(tools) {
   if (!Array.isArray(tools) || tools.length === 0) return 0;
-  return Math.ceil(JSON.stringify(tools).length / HOST_CHARS_PER_TOKEN) + tools.length * HOST_BLOCK_OVERHEAD;
+  return estimateTextTokens(JSON.stringify(tools)) + tools.length * HOST_BLOCK_OVERHEAD;
 }
 
 export function createTokenMeter({ includeTools = true } = {}) {

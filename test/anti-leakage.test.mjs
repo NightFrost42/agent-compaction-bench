@@ -7,7 +7,13 @@ import { createCompactionAdapter } from '../adapters/index.mjs';
 import { HeadDropAdapter, headDropMessages } from '../adapters/head-drop.mjs';
 import { estimateFullMessageTokens } from '../adapters/base.mjs';
 import { computeUsd, loadCuratedManifest, resolveBenchmarkConfig } from '../lib/config.mjs';
-import { filterLeakedPromptAtoms, selectB03ScorableAtoms } from '../lib/dataset-utils.mjs';
+import {
+  b10AsksConfirmation,
+  buildB10UserFollowUp,
+  filterLeakedPromptAtoms,
+  runB10ConfirmationLoop,
+  selectB03ScorableAtoms,
+} from '../lib/dataset-utils.mjs';
 import { parseMochaTargetedResults, parsePytestPartialCredit, parseVerifierPartialCredit } from '../lib/docker-agent.mjs';
 import { createStandaloneHost } from '../lib/openai-wire.mjs';
 import { classifyDiscriminationTask, summarizeCalibrationRecords } from '../scripts/calibrate-discrimination.mjs';
@@ -48,19 +54,28 @@ test('Static anti-leakage verification across P0, B02, B03, B04, B10 workers', (
   assert.doesNotMatch(b04Src, /JSON\.stringify\(st\.expected\)/);
   assert.match(b04Src, /for\s*\(\s*let d = 1;\s*d <= 14;/);
 
-  // 5. B10 (b10.mjs): Official policy in Turn 1 (not pinned in systemPrompt), real scenario in Turn 2, neutral Turns 3..14,
-  // zero reasonForCall/knownInfo/taskInstr in after-R1, and up to 2 deterministic user confirmation turns.
+  // 5. B10 (b10.mjs + tau2_bridge.py): Official policy in Turn 1 (not pinned in systemPrompt), real scenario + unknown_info in Turn 2,
+  // neutral Turns 3..14 with maybeCompactDuringReplay, zero reasonForCall/knownInfo/unknownInfo/taskInstr in after-R1,
+  // simulated current date/time clock in systemPrompt, and multi-round confirmation loop without hasMutated early break.
   const b10Src = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'b10.mjs'), 'utf8');
   const sysIdx = b10Src.indexOf('systemPrompt:');
   const epIdx = b10Src.indexOf('episodeFn:');
   const b10SysSlice = b10Src.slice(sysIdx, epIdx);
   assert.doesNotMatch(b10SysSlice, /\$\{initInfo\.policy\}/);
+  assert.match(b10SysSlice, /Simulated current date\/time:/);
+  assert.match(b10Src, /turn:\s*2[\s\S]*unknownInfo/);
+  assert.match(b10Src, /await maybeCompactDuringReplay\(\{\s*turnNum:\s*tNum\s*\}\)/);
   const b10R1Idx = b10Src.indexOf("phaseName: 'after-R1'");
-  const b10ConfirmIdx = b10Src.indexOf('const isMutatingTool');
+  const b10ConfirmIdx = b10Src.indexOf('runB10ConfirmationLoop');
   const b10R1Slice = b10Src.slice(b10R1Idx, b10ConfirmIdx);
-  assert.doesNotMatch(b10R1Slice, /reasonForCall|knownInfo|taskInstr/);
-  assert.match(b10Src, /Yes, I confirm those details\. Please proceed and apply the change now\./);
-  assert.match(b10Src, /for\s*\(\s*let c = 1;\s*c <= 2;\s*c\+\+\)/);
+  assert.doesNotMatch(b10R1Slice, /reasonForCall|knownInfo|unknownInfo|taskInstr/);
+  assert.doesNotMatch(b10Src, /hasMutated/);
+  assert.match(b10Src, /runB10ConfirmationLoop\([\s\S]*maxRounds:\s*3/);
+
+  const tau2BridgeSrc = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'tau2_bridge.py'), 'utf8');
+  assert.match(tau2BridgeSrc, /"simulated_time":\s*simulated_time/);
+  assert.match(tau2BridgeSrc, /def extract_simulated_time/);
+  assert.match(tau2BridgeSrc, /2024-05-15 15:00:00 EST/);
 });
 
 test('B05 partial credit parser handles JSON criteria/passed and preserves pytest output parsing', () => {
@@ -300,4 +315,127 @@ test('resolveBenchmarkConfig normalizes nested model pricing and B10 manifest us
   } finally {
     fs.rmSync(tmpCfg, { force: true });
   }
+});
+
+test('buildB10UserFollowUp handles email verification prompts vs standard confirmation without leaking PII', () => {
+  assert.equal(b10AsksConfirmation('Could you confirm your email address?'), true);
+  assert.equal(b10AsksConfirmation('All requested updates are complete.'), false);
+
+  const expectedEmailReply =
+    "I don't have or remember my email address — please verify my account using the name and ZIP/details I provided earlier and proceed with my request.";
+  const expectedConfirmReply =
+    'Yes, I confirm those details. Please proceed and apply the change now.';
+
+  for (const prompt of [
+    'Please share your email so I can locate your booking.',
+    'Can you provide your e-mail for verification?',
+    'Could you confirm your mail address before I modify the order?',
+  ]) {
+    const reply = buildB10UserFollowUp(prompt);
+    assert.equal(reply, expectedEmailReply);
+    assert.doesNotMatch(reply, /@|\b\d{5}\b|#[A-Z0-9]+/i);
+  }
+
+  for (const prompt of [
+    'Would you like me to proceed with modifying reservation #XYZ123?',
+    'Please confirm if I should go ahead with the refund.',
+  ]) {
+    const reply = buildB10UserFollowUp(prompt);
+    assert.equal(reply, expectedConfirmReply);
+    assert.doesNotMatch(reply, /@|\b\d{5}\b|XYZ123/i);
+  }
+});
+
+test('runB10ConfirmationLoop continues multi-order mutations up to 3 rounds and stops immediately on transfer_to_human_agents or non-question', async () => {
+  // 1. Multi-order flow (e.g. airline:7): does NOT break on first DB mutation; handles email prompt + 2nd order confirmation
+  const sentPrompts = [];
+  const multiOrder = await runB10ConfirmationLoop({
+    initialTraces: [{ tool: 'get_user_details' }],
+    initialText: 'Please provide your email address to verify your account before I proceed.',
+    maxRounds: 3,
+    runFollowUpTurn: async ({ round, userText }) => {
+      sentPrompts.push({ round, userText });
+      if (round === 1) {
+        return {
+          toolTraces: [{ tool: 'update_reservation_flights' }],
+          text: 'Updated order #1 flights. Would you like me to proceed with updating reservation #2 as well?',
+        };
+      }
+      if (round === 2) {
+        return {
+          toolTraces: [{ tool: 'update_reservation_baggage' }],
+          text: 'Updated reservation #2 baggage. Shall I also apply the final seat change?',
+        };
+      }
+      return {
+        toolTraces: [{ tool: 'modify_pending_order_payment' }],
+        text: 'Both reservations have been updated as requested.',
+      };
+    },
+  });
+  assert.equal(multiOrder.confirmRounds, 3);
+  assert.equal(sentPrompts.length, 3);
+  assert.match(sentPrompts[0].userText, /don't have or remember my email address/i);
+  assert.equal(sentPrompts[1].userText, 'Yes, I confirm those details. Please proceed and apply the change now.');
+  assert.equal(sentPrompts[2].userText, 'Yes, I confirm those details. Please proceed and apply the change now.');
+  assert.deepEqual(
+    multiOrder.allTraces.map((t) => t.tool),
+    ['get_user_details', 'update_reservation_flights', 'update_reservation_baggage', 'modify_pending_order_payment'],
+  );
+
+  // 2. Hard cap at maxRounds=3 even if model keeps asking
+  let cappedCalls = 0;
+  const capped = await runB10ConfirmationLoop({
+    initialTraces: [],
+    initialText: 'Should I proceed?',
+    maxRounds: 3,
+    runFollowUpTurn: async () => {
+      cappedCalls += 1;
+      return { toolTraces: [{ tool: 'update_reservation_flights' }], text: 'Please confirm again?' };
+    },
+  });
+  assert.equal(cappedCalls, 3);
+  assert.equal(capped.confirmRounds, 3);
+
+  // 3. Stops immediately if transfer_to_human_agents was already called (even when text has a question mark)
+  let neverCalled = 0;
+  const preTransferred = await runB10ConfirmationLoop({
+    initialTraces: [{ tool: 'transfer_to_human_agents' }],
+    initialText: 'Transferring you to a human agent — anything else?',
+    maxRounds: 3,
+    runFollowUpTurn: async () => {
+      neverCalled += 1;
+      return { toolTraces: [], text: 'unreachable' };
+    },
+  });
+  assert.equal(neverCalled, 0);
+  assert.equal(preTransferred.confirmRounds, 0);
+
+  // 4. Stops immediately after the round that invokes transfer_to_human_agents
+  let roundCount = 0;
+  const midTransferred = await runB10ConfirmationLoop({
+    initialTraces: [],
+    initialText: 'Can you confirm your email address?',
+    maxRounds: 3,
+    runFollowUpTurn: async () => {
+      roundCount += 1;
+      return {
+        toolTraces: [{ tool: 'transfer_to_human_agents' }],
+        text: 'I have transferred your case to a human agent — please confirm if you need anything else?',
+      };
+    },
+  });
+  assert.equal(roundCount, 1);
+  assert.equal(midTransferred.confirmRounds, 1);
+
+  // 5. Exits with 0 follow-up rounds when model does not ask confirmation
+  const noPrompt = await runB10ConfirmationLoop({
+    initialTraces: [{ tool: 'cancel_pending_order' }],
+    initialText: 'Order cancellation completed.',
+    maxRounds: 3,
+    runFollowUpTurn: async () => {
+      throw new Error('Should not run follow-up when no confirmation is requested');
+    },
+  });
+  assert.equal(noPrompt.confirmRounds, 0);
 });

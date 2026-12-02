@@ -1,4 +1,4 @@
-import { gradeMrcrResponse } from '../lib/dataset-utils.mjs';
+import { diagnoseMrcrResponse, gradeMrcrResponse } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
@@ -28,13 +28,14 @@ const rec = await runIsolatedArm({
     'You are an exact instruction-following assistant. When asked to reproduce a specific numbered instance from earlier in the conversation with an exact prefix string, ' +
     'begin your response on the very first character with that exact prefix string, with zero leading newlines, spaces, or commentary. ' +
     'If earlier turns were compressed or archived, use any available archive/retrieval tools first if needed.',
-  episodeFn: async ({ session, runTurn }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay }) => {
     let turnNum = 1;
     let pendingUser = null;
     for (const msg of historyMsgs) {
       if (msg.role === 'user') {
         if (pendingUser !== null) {
           appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Understood.', modelSpec });
+          await maybeCompactDuringReplay({ turnNum });
         }
         pendingUser = String(msg.content ?? '');
       } else {
@@ -44,11 +45,13 @@ const rec = await runIsolatedArm({
           assistantText: String(msg.content ?? ''),
           modelSpec,
         });
+        await maybeCompactDuringReplay({ turnNum });
         pendingUser = null;
       }
     }
     if (pendingUser !== null) {
       appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Understood.', modelSpec });
+      await maybeCompactDuringReplay({ turnNum });
     }
 
     await runTurn({
@@ -66,7 +69,7 @@ const rec = await runIsolatedArm({
       phaseName: 'after-R1',
       userText: String(finalQueryMsg.content ?? ''),
       append: true,
-      maxSteps: 5,
+      maxSteps: 8,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
@@ -83,8 +86,8 @@ const rec = await runIsolatedArm({
 
     const cleanedResp = String(r1.text ?? '').replace(/^(?:\r?\n)+/, '');
     const ratio = gradeMrcrResponse(cleanedResp, item.answer, item.random_string_to_prepend);
-    const prefix = String(item.random_string_to_prepend ?? '');
-    const prefixMatched = prefix ? cleanedResp.startsWith(prefix) : true;
+    const mrcrDiag = diagnoseMrcrResponse(cleanedResp, item.answer, item.random_string_to_prepend);
+    const prefixMatched = mrcrDiag.prefixMatched;
     const passed = Math.round(ratio * 1000);
     const accuracyPct = Math.round(ratio * 1000) / 10;
 
@@ -99,6 +102,8 @@ const rec = await runIsolatedArm({
         totalMessages: item.total_messages,
         nChars: item.n_chars,
         prefixMatched,
+        prefixBannerDetected: mrcrDiag.prefixBannerDetected,
+        contentOnlyRatio: mrcrDiag.contentOnlyRatio,
         sequenceMatcherRatio: Math.round(ratio * 10000) / 10000,
         predictionPreview: r1.text.slice(0, 260),
       },

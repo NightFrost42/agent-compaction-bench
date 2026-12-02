@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { chunkLongContextToTurns, normalizeMabText } from '../lib/dataset-utils.mjs';
+import { chunkLongContextToTurns, normalizeMabText, parseChainTaskId } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
@@ -7,16 +7,18 @@ const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B14'
 const { path: dsPath, items } = loadBenchDataset(runConfig, 'B14', ['b14_memory_agent_bench.json']);
 const rawData = JSON.parse(fs.readFileSync(dsPath, 'utf8'));
 
-const item = items.find((x) => String(x.id) === taskId);
-if (!item) {
-  throw new Error(`B14 (MemoryAgentBench) task not found: ${taskId}`);
-}
-const ctxObj = rawData.contexts?.[item.contextKey];
-if (!ctxObj || !ctxObj.context) {
-  throw new Error(`B14 context "${item.contextKey}" missing from ${dsPath}`);
-}
-
-const chunks = chunkLongContextToTurns(ctxObj.context, 9000);
+const { isChain, subTaskIds } = parseChainTaskId(taskId);
+const subItems = subTaskIds.map((subId) => {
+  const found = items.find((x) => String(x.id) === String(subId));
+  if (!found) {
+    throw new Error(`B14 (MemoryAgentBench) task not found: ${subId} (from ${taskId})`);
+  }
+  const ctxObj = rawData.contexts?.[found.contextKey];
+  if (!ctxObj || !ctxObj.context) {
+    throw new Error(`B14 context "${found.contextKey}" missing from ${dsPath}`);
+  }
+  return found;
+});
 
 function matchDeterministicMab(prediction, itemObj) {
   const normPred = normalizeMabText(prediction);
@@ -80,15 +82,39 @@ const rec = await runIsolatedArm({
     'You are a high-precision memory agent ingesting sequential document and fact segments. ' +
     'Note that later facts or corrections may supersede earlier ones, and fine-grained narrative details matter. ' +
     'If earlier segments were compressed or archived, use any available archive/retrieval tools first before answering.',
-  episodeFn: async ({ session, runTurn, host }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, host }) => {
+    const uniqueContextKeys = [];
+    const docNumByKey = new Map();
+    const docChunksByKey = new Map();
+    for (const subItem of subItems) {
+      const cKey = String(subItem.contextKey);
+      if (!docChunksByKey.has(cKey)) {
+        uniqueContextKeys.push(cKey);
+        docNumByKey.set(cKey, uniqueContextKeys.length);
+        docChunksByKey.set(cKey, chunkLongContextToTurns(rawData.contexts[cKey].context, 9000));
+      }
+    }
+
     let turnNum = 1;
-    for (let i = 0; i < chunks.length; i++) {
-      appendSyntheticTurn(session, {
-        turn: turnNum++,
-        userText: `[Memory Segment ${i + 1}/${chunks.length}]\n${chunks[i]}`,
-        assistantText: `Recorded memory segment ${i + 1}/${chunks.length}.`,
-        modelSpec,
-      });
+    let totalSegments = 0;
+    for (const cKey of uniqueContextKeys) {
+      const chunks = docChunksByKey.get(cKey);
+      const docNum = docNumByKey.get(cKey);
+      totalSegments += chunks.length;
+      for (let i = 0; i < chunks.length; i++) {
+        const segHeader = isChain
+          ? `[Document #${docNum} (${cKey}) | Memory Segment ${i + 1}/${chunks.length}]`
+          : `[Memory Segment ${i + 1}/${chunks.length}]`;
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: `${segHeader}\n${chunks[i]}`,
+          assistantText: isChain
+            ? `Recorded document #${docNum} memory segment ${i + 1}/${chunks.length}.`
+            : `Recorded memory segment ${i + 1}/${chunks.length}.`,
+          modelSpec,
+        });
+        await maybeCompactDuringReplay({ turnNum });
+      }
     }
 
     await runTurn({
@@ -101,20 +127,40 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: false,
     });
 
-    const r1UserText =
-      item.split === 'Conflict_Resolution'
-        ? `Answer the following question using the most up-to-date facts across the memory segments above (later updates override conflicting earlier statements). Provide a concise, direct answer.\n\nQuestion: ${item.question}`
-        : String(item.question ?? '');
+    const subResults = [];
+    for (let idx = 0; idx < subItems.length; idx++) {
+      const subItem = subItems[idx];
+      const docNum = docNumByKey.get(String(subItem.contextKey));
+      const docPrefix = isChain
+        ? `[Question ${idx + 1}/${subItems.length} — Document #${docNum} (${subItem.contextKey})]\n`
+        : '';
+      const r1UserText =
+        subItem.split === 'Conflict_Resolution'
+          ? `${docPrefix}Answer the following question using the most up-to-date facts across the memory segments above (later updates override conflicting earlier statements). Provide a concise, direct answer.\n\nQuestion: ${subItem.question}`
+          : `${docPrefix}${String(subItem.question ?? '')}`;
 
-    const r1 = await runTurn({
-      turnNum: turnNum++,
-      phaseName: 'after-R1',
-      userText: r1UserText,
-      append: true,
-      maxSteps: 5,
-      enableHistoryTools: true,
-      autoCompactBeforeStep: true,
-    });
+      const r = await runTurn({
+        turnNum: turnNum++,
+        phaseName: 'after-R1',
+        userText: r1UserText,
+        append: true,
+        maxSteps: 8,
+        enableHistoryTools: true,
+        autoCompactBeforeStep: true,
+      });
+
+      const judged = await gradeMab({ item: subItem, response: r.text, host });
+      subResults.push({
+        subTaskId: String(subItem.id),
+        contextKey: subItem.contextKey,
+        split: subItem.split,
+        source: subItem.source,
+        segmentCount: docChunksByKey.get(String(subItem.contextKey)).length,
+        goldAnswers: subItem.answers,
+        prediction: r.text.slice(0, 600),
+        judge: judged,
+      });
+    }
 
     const r2 = await runTurn({
       turnNum: turnNum++,
@@ -126,20 +172,32 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: true,
     });
 
-    const judged = await gradeMab({ item, response: r1.text, host });
+    const passed = subResults.filter((s) => s.judge.correct).length;
+    const total = subResults.length;
+    const accuracyPct = total > 0 ? Math.round((passed / total) * 1000) / 10 : 0;
+
     return {
-      passed: judged.correct ? 1 : 0,
-      total: 1,
-      accuracyPct: judged.correct ? 100 : 0,
-      details: {
-        split: item.split,
-        source: item.source,
-        segmentCount: chunks.length,
-        goldAnswers: item.answers,
-        prediction: r1.text.slice(0, 600),
-        r2Snippet: r2.text.slice(0, 200),
-        judge: judged,
-      },
+      passed,
+      total,
+      accuracyPct,
+      details: isChain
+        ? {
+            isChain: true,
+            subTaskIds,
+            segmentCount: totalSegments,
+            subTasks: subResults,
+            r2Snippet: r2.text.slice(0, 200),
+            judge: { method: subResults.map((s) => s.judge.method).join(',') },
+          }
+        : {
+            split: subResults[0].split,
+            source: subResults[0].source,
+            segmentCount: subResults[0].segmentCount,
+            goldAnswers: subResults[0].goldAnswers,
+            prediction: subResults[0].prediction,
+            r2Snippet: r2.text.slice(0, 200),
+            judge: subResults[0].judge,
+          },
     };
   },
 });

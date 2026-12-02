@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T08:54:17.986Z",
+  "generatedAt": "2026-12-02T17:33:58.986Z",
   "lang": "en",
   "selfCheckAssertionsPassed": 98,
   "officialOnly": false,
@@ -28,7 +28,8 @@
   "charts": {
     "gpt-4.1": {
       "capabilitySvg": "charts/capability-radar-gpt-4.1.svg",
-      "engineeringSvg": "charts/engineering-radar-gpt-4.1.svg"
+      "engineeringSvg": "charts/engineering-radar-gpt-4.1.svg",
+      "paretoSvg": "charts/pareto-scatter-gpt-4.1.svg"
     }
   },
   "reportHtml": "report.html",
@@ -91,6 +92,14 @@
       }
     }
   },
+  "cacheRoutingNoise": false,
+  "cacheRoutingNoiseByModel": {
+    "gpt-4.1": {
+      "detected": false,
+      "uncompressedMeanR2ToR6Pct": 98.29,
+      "thresholdPct": 50
+    }
+  },
   "leaderboard": {
     "gpt-4.1": [
       {
@@ -114,6 +123,16 @@
         "meanDeltaPp": 3.8400000000000003,
         "weightedGeoMeanR": 3.27,
         "meanR": 3.27,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 53,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": 13343.589999999998,
         "meanE2eSec": 64.89,
         "e2eDeltaPct": 20.99,
@@ -150,6 +169,16 @@
         "meanDeltaPp": -13.205384615384617,
         "weightedGeoMeanR": 2.08,
         "meanR": 2.08,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 53,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": null,
         "meanE2eSec": 95.86,
         "e2eDeltaPct": 78.72,
@@ -186,6 +215,16 @@
         "meanDeltaPp": -22.032307692307693,
         "weightedGeoMeanR": 4.19,
         "meanR": 4.19,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 53,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": 9549.102307692308,
         "meanE2eSec": 56.52,
         "e2eDeltaPct": 10.5,
@@ -226,6 +265,16 @@
         "meanDeltaPp": 4.16,
         "weightedGeoMeanR": 3.27,
         "meanR": 3.27,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 51,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": 13088.889166666666,
         "meanE2eSec": 65.96,
         "e2eDeltaPct": 20.52,
@@ -262,6 +311,16 @@
         "meanDeltaPp": -13.889166666666668,
         "weightedGeoMeanR": 2.09,
         "meanR": 2.09,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 51,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": null,
         "meanE2eSec": 97.48,
         "e2eDeltaPct": 78.11,
@@ -298,6 +357,16 @@
         "meanDeltaPp": -23.868333333333336,
         "weightedGeoMeanR": 4.21,
         "meanR": 4.21,
+        "avgAfterTokens": null,
+        "avgAfterToThresholdRatio": null,
+        "budgetCheckedCount": 51,
+        "budgetDriftCount": 0,
+        "budgetCompliancePct": 100,
+        "isBudgetDrift": false,
+        "windowIncompatible": false,
+        "windowRejectCount": 0,
+        "windowRejectRatePct": 0,
+        "avgStrictWindowLimit": 20000,
         "meanCompMs": 9411.5275,
         "meanE2eSec": 57.6,
         "e2eDeltaPct": 10.39,
@@ -1159,7 +1228,7 @@
       "name": "LongMemEval",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.980Z",
+      "generatedAt": "2026-12-02T17:33:58.978Z",
       "samplingMeta": {
         "benchId": "B01",
         "mode": "curated",
@@ -2737,7 +2806,7 @@
       "name": "ComplexIF / Multi-IF",
       "origin": "official-adapted",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B02",
         "mode": "curated",
@@ -4297,7 +4366,7 @@
       "name": "Compact-Bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B03",
         "mode": "curated",
@@ -5511,7 +5580,7 @@
       "name": "CompactionBench (Workspace Multi-Stage)",
       "origin": "synthetic",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B04",
         "mode": "curated",
@@ -6379,7 +6448,7 @@
       "name": "Terminal-Bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B05",
         "mode": "curated",
@@ -7470,7 +7539,7 @@
       "name": "SWE-bench Verified",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B06",
         "mode": "curated",
@@ -8748,7 +8817,7 @@
       "name": "Multi-SWE-bench (Mini)",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.982Z",
+      "generatedAt": "2026-12-02T17:33:58.980Z",
       "samplingMeta": {
         "benchId": "B07",
         "mode": "curated",
@@ -10026,7 +10095,7 @@
       "name": "SWE-bench Pro",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.981Z",
       "samplingMeta": {
         "benchId": "B08",
         "mode": "curated",
@@ -11115,7 +11184,7 @@
       "name": "AppWorld",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.981Z",
       "samplingMeta": {
         "benchId": "B09",
         "mode": "curated",
@@ -12399,7 +12468,7 @@
       "name": "tau2-bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.981Z",
       "samplingMeta": {
         "benchId": "B10",
         "mode": "curated",
@@ -13637,7 +13706,7 @@
       "name": "LoCoMo",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.982Z",
       "samplingMeta": {
         "benchId": "B11",
         "mode": "curated",
@@ -14851,7 +14920,7 @@
       "name": "Ornn8 Companion Memory",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.982Z",
       "samplingMeta": {
         "benchId": "B12",
         "mode": "curated",
@@ -16065,7 +16134,7 @@
       "name": "OpenAI MRCR",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.982Z",
       "samplingMeta": {
         "benchId": "B13",
         "mode": "curated",
@@ -17279,7 +17348,7 @@
       "name": "MemoryAgentBench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T08:54:17.983Z",
+      "generatedAt": "2026-12-02T17:33:58.982Z",
       "samplingMeta": {
         "benchId": "B14",
         "mode": "curated",

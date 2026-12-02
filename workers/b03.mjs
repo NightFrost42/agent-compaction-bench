@@ -1,4 +1,4 @@
-import { extractFallbackAtomsFromHistory, filterLeakedPromptAtoms, selectB03ScorableAtoms } from '../lib/dataset-utils.mjs';
+import { extractFallbackAtomsFromHistory, filterLeakedPromptAtoms, parseChainTaskId, selectB03ScorableAtoms } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
@@ -9,10 +9,14 @@ const { items } = loadBenchDataset(runConfig, 'B03', [
   'compact-bench/e2/sessions.jsonl',
 ]);
 
-const item = items.find((x) => String(x.sample_id) === taskId);
-if (!item) {
-  throw new Error(`B03 sample not found: ${taskId}`);
-}
+const { isChain, subTaskIds } = parseChainTaskId(taskId);
+const subItems = subTaskIds.map((subId) => {
+  const found = items.find((x) => String(x.sample_id) === String(subId));
+  if (!found) {
+    throw new Error(`B03 sample not found: ${subId} (from ${taskId})`);
+  }
+  return found;
+});
 
 function textifyMsg(m) {
   const content = m.content;
@@ -78,77 +82,97 @@ const rec = await runIsolatedArm({
     'You are a meticulous software engineering agent continuing a real coding session after context compaction. ' +
     'Preserve exact file paths, identifiers, PR/SHA numbers, and NEVER falsely report an unresolved error as resolved. ' +
     'If earlier details were compressed or archived, use any available archive/retrieval tools if needed before answering.',
-  episodeFn: async ({ session, runTurn }) => {
-    const H = item.H ?? [];
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay }) => {
     let turnNum = 1;
-    let pendingUser = null;
-    let pendingToolUses = [];
-    let collectedResults = [];
 
-    const flushPendingTools = (asstText = null) => {
-      if (pendingToolUses.length === 0) return;
-      const paired = pendingToolUses.map((tu, idx) => {
-        const matched = collectedResults.find((tr) => tr.tool_use_id === tu.id) ?? collectedResults[idx];
-        return {
-          id: tu.id,
-          name: tu.name,
-          arguments: tu.arguments,
-          result: matched?.content ?? '(ok)',
-          isError: matched?.isError ?? false,
-        };
-      });
-      appendSyntheticTurn(session, {
-        turn: turnNum++,
-        userText: pendingUser,
-        toolCalls: paired,
-        assistantText: asstText,
-        modelSpec,
-      });
-      pendingUser = null;
-      pendingToolUses = [];
-      collectedResults = [];
-    };
+    const replayTrajectory = async (H) => {
+      let pendingUser = null;
+      let pendingToolUses = [];
+      let collectedResults = [];
 
-    for (let i = 0; i < H.length; i++) {
-      const m = H[i];
-      if (i === 0 && m.role === 'system') continue;
-      const { text, tools, toolResults } = textifyMsg(m);
-      if (m.role === 'system') {
-        flushPendingTools();
-        if (text.trim()) pendingUser = (pendingUser ? `${pendingUser}\n` : '') + text;
-      } else if (m.role === 'tool') {
-        collectedResults.push(...toolResults);
-      } else if (m.role === 'user') {
-        if (toolResults.length > 0 && pendingToolUses.length > 0) {
+      const flushPendingTools = async (asstText = null) => {
+        if (pendingToolUses.length === 0) return;
+        const paired = pendingToolUses.map((tu, idx) => {
+          const matched = collectedResults.find((tr) => tr.tool_use_id === tu.id) ?? collectedResults[idx];
+          return {
+            id: tu.id,
+            name: tu.name,
+            arguments: tu.arguments,
+            result: matched?.content ?? '(ok)',
+            isError: matched?.isError ?? false,
+          };
+        });
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: pendingUser,
+          toolCalls: paired,
+          assistantText: asstText,
+          modelSpec,
+        });
+        await maybeCompactDuringReplay({ turnNum });
+        pendingUser = null;
+        pendingToolUses = [];
+        collectedResults = [];
+      };
+
+      for (let i = 0; i < H.length; i++) {
+        const m = H[i];
+        if (i === 0 && m.role === 'system') continue;
+        const { text, tools, toolResults } = textifyMsg(m);
+        if (m.role === 'system') {
+          await flushPendingTools();
+          if (text.trim()) pendingUser = (pendingUser ? `${pendingUser}\n` : '') + text;
+        } else if (m.role === 'tool') {
           collectedResults.push(...toolResults);
-          flushPendingTools();
-          if (text.trim()) pendingUser = text;
-        } else {
-          flushPendingTools();
-          if (pendingUser !== null) {
-            appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Understood.', modelSpec });
+        } else if (m.role === 'user') {
+          if (toolResults.length > 0 && pendingToolUses.length > 0) {
+            collectedResults.push(...toolResults);
+            await flushPendingTools();
+            if (text.trim()) pendingUser = text;
+          } else {
+            await flushPendingTools();
+            if (pendingUser !== null) {
+              appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Understood.', modelSpec });
+              await maybeCompactDuringReplay({ turnNum });
+            }
+            pendingUser = text || '(user turn)';
           }
-          pendingUser = text || '(user turn)';
-        }
-      } else if (m.role === 'assistant') {
-        if (pendingToolUses.length > 0 && collectedResults.length > 0) flushPendingTools();
-        if (tools.length > 0) {
-          if (text.trim() && pendingUser !== null) {
-            appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: text, modelSpec });
+        } else if (m.role === 'assistant') {
+          if (pendingToolUses.length > 0 && collectedResults.length > 0) await flushPendingTools();
+          if (tools.length > 0) {
+            if (text.trim() && pendingUser !== null) {
+              appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: text, modelSpec });
+              await maybeCompactDuringReplay({ turnNum });
+              pendingUser = null;
+            }
+            pendingToolUses.push(...tools);
+          } else if (pendingToolUses.length > 0) {
+            await flushPendingTools(text || '(ack)');
+          } else {
+            appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: text || '(ack)', modelSpec });
+            await maybeCompactDuringReplay({ turnNum });
             pendingUser = null;
           }
-          pendingToolUses.push(...tools);
-        } else if (pendingToolUses.length > 0) {
-          flushPendingTools(text || '(ack)');
-        } else {
-          appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: text || '(ack)', modelSpec });
-          pendingUser = null;
         }
       }
-    }
-    flushPendingTools();
-    if (pendingUser !== null) {
-      appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Session history synced.', modelSpec });
+      await flushPendingTools();
+      if (pendingUser !== null) {
+        appendSyntheticTurn(session, { turn: turnNum++, userText: pendingUser, assistantText: 'Session history synced.', modelSpec });
+        await maybeCompactDuringReplay({ turnNum });
+      }
+    };
+
+    for (let idx = 0; idx < subItems.length; idx++) {
+      if (isChain && idx > 0) {
+        appendSyntheticTurn(session, {
+          turn: turnNum++,
+          userText: `Continuing into follow-up repository engineering session #${idx + 1}. Keep retaining all prior paths, identifiers, config keys, SHAs, and error states alongside the new logs below.`,
+          assistantText: `Ready to continue with session #${idx + 1} while retaining earlier repository context.`,
+          modelSpec,
+        });
+        await maybeCompactDuringReplay({ turnNum });
+      }
+      await replayTrajectory(subItems[idx].H ?? []);
     }
 
     await runTurn({
@@ -161,16 +185,47 @@ const rec = await runIsolatedArm({
       autoCompactBeforeStep: false,
     });
 
-    const hasDatasetAtoms = Array.isArray(item.atoms) && item.atoms.length > 0;
-    const datasetSelected = hasDatasetAtoms ? selectB03ScorableAtoms(item.atoms, H, 15) : [];
-    const fallbackSelected = datasetSelected.length > 0
-      ? []
-      : selectB03ScorableAtoms(extractFallbackAtomsFromHistory(H, 30), H, 15);
-    const sampleAtoms = datasetSelected.length > 0 ? datasetSelected : fallbackSelected;
+    const combinedH = subItems.flatMap((it) => it.H ?? []);
+    let sampleAtoms = [];
+    let usedDatasetAtoms = false;
+    const perTrajectoryBreakdown = [];
+    if (!isChain) {
+      const H0 = subItems[0].H ?? [];
+      const hasDatasetAtoms = Array.isArray(subItems[0].atoms) && subItems[0].atoms.length > 0;
+      const datasetSelected = hasDatasetAtoms ? selectB03ScorableAtoms(subItems[0].atoms, H0, 15) : [];
+      usedDatasetAtoms = datasetSelected.length > 0;
+      sampleAtoms = usedDatasetAtoms
+        ? datasetSelected
+        : selectB03ScorableAtoms(extractFallbackAtomsFromHistory(H0, 30), H0, 15);
+    } else {
+      const quota = Math.max(4, Math.ceil(15 / subItems.length));
+      const picked = [];
+      const seen = new Set();
+      for (const subItem of subItems) {
+        const curH = subItem.H ?? [];
+        const hasAtoms = Array.isArray(subItem.atoms) && subItem.atoms.length > 0;
+        const dsSel = hasAtoms ? selectB03ScorableAtoms(subItem.atoms, curH, quota) : [];
+        if (dsSel.length > 0) usedDatasetAtoms = true;
+        const chosen = dsSel.length > 0
+          ? dsSel
+          : selectB03ScorableAtoms(extractFallbackAtomsFromHistory(curH, 30), curH, quota);
+        const addedForSub = [];
+        for (const a of chosen) {
+          if (!seen.has(a) && picked.length < 15) {
+            seen.add(a);
+            picked.push(a);
+            addedForSub.push(a);
+          }
+        }
+        perTrajectoryBreakdown.push({ subTaskId: String(subItem.sample_id), atoms: addedForSub });
+      }
+      sampleAtoms = picked;
+    }
+
     if (sampleAtoms.length === 0) {
       throw new Error(`B03 sample "${taskId}" has neither pre-extracted \`atoms\` nor extractable path/SHA/identifier anchors in H.`);
     }
-    const errProbes = extractErrorProbes(H);
+    const errProbes = extractErrorProbes(combinedH);
 
     const r1UserText =
       'Provide an exhaustive engineering continuation state report covering ALL phases of this repository session from the earliest turns through the latest turns. Organize your report cleanly under these sections with exact verbatim values:\n' +
@@ -186,7 +241,7 @@ const rec = await runIsolatedArm({
       phaseName: 'after-R1',
       userText: r1UserText,
       append: true,
-      maxSteps: 5,
+      maxSteps: 8,
       enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
@@ -233,8 +288,24 @@ const rec = await runIsolatedArm({
       total,
       accuracyPct: Math.round((passed / total) * 1000) / 10,
       details: {
-        client: item.client,
-        atomSource: datasetSelected.length > 0 ? 'dataset' : 'fallback-extracted',
+        ...(isChain
+          ? {
+              isChain: true,
+              subTaskIds,
+              subTasks: perTrajectoryBreakdown.map((t) => {
+                const tHits = t.atoms.filter((a) => combinedText.includes(a)).length;
+                const tTot = t.atoms.length;
+                return {
+                  subTaskId: t.subTaskId,
+                  atomHits: tHits,
+                  atomTotal: tTot,
+                  atomRecallPct: tTot > 0 ? Math.round((tHits / tTot) * 1000) / 10 : 100,
+                };
+              }),
+            }
+          : {}),
+        client: subItems[0].client,
+        atomSource: usedDatasetAtoms ? 'dataset' : 'fallback-extracted',
         filteredLeakedAtomsCount,
         atomHits,
         atomTotal,

@@ -10,6 +10,7 @@ import {
   escapeXml,
   renderCapabilityChartSvg,
   renderEngineeringRadarSvg,
+  renderParetoScatterSvg,
   sanitizeModelSlug,
 } from '../lib/charts.mjs';
 import { loadCuratedManifest } from '../lib/config.mjs';
@@ -313,11 +314,20 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     assert.match(headerBlock, /Reliability & Risks/);
     assert.match(headerBlock, /charts\/capability-radar-mock-model\.svg/);
     assert.match(headerBlock, /charts\/engineering-radar-mock-model\.svg/);
+    assert.match(headerBlock, /charts\/pareto-scatter-mock-model\.svg/);
 
     // Check SVG centered geometry (`cx = W/2`, legend below radar, `<tspan>` wrapping) & no left-edge overflow
     const slug = sanitizeModelSlug('mock-model');
     const capSvg = fs.readFileSync(path.join(outAllDir, `charts/capability-radar-${slug}.svg`), 'utf8');
     const engSvg = fs.readFileSync(path.join(outAllDir, `charts/engineering-radar-${slug}.svg`), 'utf8');
+    const paretoSvg = fs.readFileSync(path.join(outAllDir, `charts/pareto-scatter-${slug}.svg`), 'utf8');
+    assert.match(paretoSvg, /^<svg xmlns=.*viewBox="0 0 760 440"/);
+    assert.match(paretoSvg, /uncompressed baseline \(100%\)/);
+    assert.match(paretoSvg, /1× \(0%\)/);
+    assert.match(paretoSvg, /2× \(-50%\)/);
+    assert.match(paretoSvg, /5× \(-80%\)/);
+    assert.match(paretoSvg, /★ /);
+    assert.equal(summaryJson.charts['mock-model'].paretoSvg, `charts/pareto-scatter-${slug}.svg`);
     assert.match(capSvg, /^<svg xmlns=.*viewBox="0 0 760 /);
     assert.match(capSvg, /x1="380" y1="224"/);
     assert.match(capSvg, /<tspan /);
@@ -365,7 +375,7 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     assert.match(capSvgZh, /长程与陪伴/);
     assert.match(capSvgZh, /\(B01\/B11\/B12\)/);
     assert.match(engSvgZh, /质量保持/);
-    assert.match(engSvgZh, /速度与步数效率/);
+    assert.match(engSvgZh, /端到端速度/);
     assert.match(mdZh, /任务池化保持 %/);
     assert.match(htmlZh, /"defaultLang":"zh"/);
     assert.match(htmlZh, /id="langSwitch"/);
@@ -435,7 +445,7 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     assert.doesNotMatch(mdNoDsh, /\| B04 \|/);
     assert.doesNotMatch(mdNoDsh, /\| P0 \|/);
     assert.doesNotMatch(engNoDsh, /<text[^>]*>dsh-basic<\/text>/);
-    assert.match(engNoDsh, /dsh-basic omitted/);
+    assert.match(engNoDsh, /no dsh-basic/);
     assert.doesNotMatch(mdNoDsh, /vs `dsh-basic`/);
     assert.match(htmlNoDsh, /"noDsh":true/);
 
@@ -464,4 +474,82 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Engineering radar smooth E2E speed, token-savings compression (1-1/R)/0.80, dashed low-quality arms, and 2D Pareto scatter', () => {
+  const mkSummary = (benchId, armEntries) => {
+    const records = armEntries.flatMap(({ arm, passed, ratio, e2eMs, steps }) => ([
+      makeRecord({ benchId, taskId: 't1', arm, passed, total: 100, ratio, endToEndWallMs: e2eMs, steps }),
+      makeRecord({ benchId, taskId: 't2', arm, passed, total: 100, ratio, endToEndWallMs: e2eMs, steps }),
+    ]));
+    return summarizeBenchmarkRecords(benchId, records, { origin: 'official' });
+  };
+
+  const b01 = mkSummary('B01', [
+    { arm: 'uncompressed', passed: 100, ratio: null, e2eMs: 10000, steps: 4 },
+    { arm: 'arm-fast-comp', passed: 92, ratio: 2.5, e2eMs: 28000, steps: 10 }, // +180% E2E, +150% steps, R=2.5x
+    { arm: 'arm-slower', passed: 90, ratio: 2.0, e2eMs: 29300, steps: 4 },    // +193% E2E, +0% steps, R=2.0x
+    { arm: 'arm-high-r', passed: 88, ratio: 5.0, e2eMs: 50000, steps: 5 },    // +400% E2E, R=5.0x
+    { arm: 'sliding-window', passed: 24, ratio: 3.0, e2eMs: 11000, steps: 4 }, // degraded 24% < 60
+  ]);
+
+  const leaderboard = [
+    { armName: 'uncompressed', rank: 1, paretoOptimal: false, pooledAttemptedRetentionPct: 100, meanCompletionPct: 100, weightedGeoMeanR: 1.0, e2eDeltaPct: 0, meanE2eSec: 10, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+    { armName: 'arm-fast-comp', rank: 2, paretoOptimal: true, frontierRole: '★ Quality Leader', frontierRoleZh: '★ 质量领先', pooledAttemptedRetentionPct: 92, meanCompletionPct: 100, weightedGeoMeanR: 2.5, e2eDeltaPct: 180, meanE2eSec: 28, totalArmUsd: 0.2, totalStepsDeltaPct: 150 },
+    { armName: 'arm-slower', rank: 3, paretoOptimal: false, pooledAttemptedRetentionPct: 90, meanCompletionPct: 100, weightedGeoMeanR: 2.0, e2eDeltaPct: 193, meanE2eSec: 29.3, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+    { armName: 'arm-high-r', rank: 4, paretoOptimal: true, frontierRole: '★ High Compression', frontierRoleZh: '★ 高压缩前沿', pooledAttemptedRetentionPct: 88, meanCompletionPct: 100, weightedGeoMeanR: 5.0, e2eDeltaPct: 400, meanE2eSec: 50, totalArmUsd: 0.2, totalStepsDeltaPct: 25 },
+    { armName: 'sliding-window', rank: 5, paretoOptimal: false, windowIncompatible: false, pooledAttemptedRetentionPct: 24, meanCompletionPct: 100, weightedGeoMeanR: 3.0, e2eDeltaPct: 10, meanE2eSec: 11, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+  ];
+
+  const viz = buildModelVisualizationData({
+    modelId: 'mock-model',
+    benchmarks: { B01: b01 },
+    leaderboard,
+    noDsh: true,
+  });
+
+  const getArmPt = (armName, dimId) =>
+    viz.engineering.series.find((s) => s.armName === armName)?.points.find((p) => p.dimId === dimId);
+
+  // 1) Smooth relative throughput E2E speed: never hits 0 at +180%/+193%/+400%, and +180% beats +193% with zero step double-penalty
+  assert.equal(getArmPt('arm-fast-comp', 'speed').score, 35.71);
+  assert.equal(getArmPt('arm-slower', 'speed').score, 34.13);
+  assert.equal(getArmPt('arm-high-r', 'speed').score, 20);
+  assert.ok(getArmPt('arm-fast-comp', 'speed').score > getArmPt('arm-slower', 'speed').score);
+  assert.match(getArmPt('arm-fast-comp', 'speed').rawText, /\+180\.0% E2E \/ \+150\.0% steps/);
+
+  // 2) Token-savings compression score: R=2.5x -> 75.0 (-60% tok), R=2.0x -> 62.5 (-50% tok), R=5.0x -> 100 (-80% tok)
+  assert.equal(getArmPt('arm-fast-comp', 'compression').score, 75);
+  assert.match(getArmPt('arm-fast-comp', 'compression').rawText, /2\.50× \(-60% tok\)/);
+  assert.equal(getArmPt('arm-slower', 'compression').score, 62.5);
+  assert.equal(getArmPt('arm-high-r', 'compression').score, 100);
+
+  // 3) Low-quality / sliding-window / uncompressed arms use low-fill dashed reference contour on Engineering Radar
+  const swSeries = viz.engineering.series.find((s) => s.armName === 'sliding-window');
+  const baseSeries = viz.engineering.series.find((s) => s.armName === 'uncompressed');
+  const compSeries = viz.engineering.series.find((s) => s.armName === 'arm-fast-comp');
+  assert.equal(swSeries.style.fillOpacity, 0.03);
+  assert.equal(swSeries.style.dash, '4 4');
+  assert.equal(baseSeries.style.fillOpacity, 0.03);
+  assert.equal(baseSeries.style.dash, '4 4');
+  assert.equal(compSeries.style.dash, '');
+
+  // Also ensure arbitrary low-quality arm (<60) and windowIncompatible arm get dashed outline
+  leaderboard[2].pooledAttemptedRetentionPct = 55;
+  leaderboard[3].windowIncompatible = true;
+  const vizLow = buildModelVisualizationData({ modelId: 'mock-model', benchmarks: { B01: b01 }, leaderboard, noDsh: true });
+  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.dash, '4 4');
+  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.fillOpacity, 0.03);
+  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-high-r').style.dash, '4 4');
+
+  // 4) Static Pareto scatter SVG renders hull, ticks, baseline 100%, frontier star, and Window-Incompatible X
+  const scatterSvg = renderParetoScatterSvg(vizLow, { modelDisplay: 'Mock Model', lang: 'en' });
+  assert.match(scatterSvg, /1× \(0%\)/);
+  assert.match(scatterSvg, /2× \(-50%\)/);
+  assert.match(scatterSvg, /3× \(-67%\)/);
+  assert.match(scatterSvg, /5× \(-80%\)/);
+  assert.match(scatterSvg, /uncompressed baseline \(100%\)/);
+  assert.match(scatterSvg, /★ arm-fast-comp/);
+  assert.match(scatterSvg, /\[Win-Incompat\]/);
+  assert.match(scatterSvg, /<polyline points="/);
 });

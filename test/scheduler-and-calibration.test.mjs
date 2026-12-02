@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createTokenMeter, estimateToolDefsTokens } from '../adapters/base.mjs';
+import { resolveBenchmarkConfig } from '../lib/config.mjs';
 import { computeHeadToHeadVsBaseline, computeParetoFrontier } from '../lib/metrics.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { classifyRetryableFailure, readLatestJobRecord, runConcurrentJobs } from '../lib/scheduler.mjs';
@@ -15,6 +16,7 @@ import { scanRepoHygiene } from '../scripts/check.mjs';
 test('Block 2: scheduler FIFO queue-tail auto-retry handles exit-0 failed JSONL and blocks non-retryable failures', async () => {
   assert.equal(classifyRetryableFailure({ errorMessage: 'UPSTREAM_GATEWAY_ERROR: 502 Bad Gateway' }).retryable, true);
   assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorCode: 'UPSTREAM_CONTENT_FILTER', errorMessage: 'content_filter' } }).retryable, true);
+  assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorCode: 'api_error', errorMessage: 'connection lost mid-reply (stream error: stream ID 763; INTERNAL_ERROR; received from peer)' } }).retryable, true);
   assert.equal(classifyRetryableFailure({ record: { status: 'budget-capped', errorCode: 'BUDGET_HARD_STOP' } }).retryable, false);
   assert.equal(classifyRetryableFailure({ errorMessage: 'COMPACTION_CAPACITY_BLOCKED: threshold exceeded' }).retryable, false);
   assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorMessage: 'summarization produced no text summary content' } }).retryable, false);
@@ -373,5 +375,305 @@ test('Block 1 (Hygiene Gate): scanRepoHygiene flags forbidden literals in temp r
     assert.deepEqual(res.violations.map((v) => v.rule), ['downstream-plugin-name', 'private-model-slug', 'personal-absolute-path']);
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test('High concurrency up to 64, Docker cap at 4, and smooth 429 halving when concurrency >= 8', async () => {
+  const cfg64 = resolveBenchmarkConfig({ model: 'gpt-4.1', concurrency: 64 });
+  assert.equal(cfg64.concurrency, 64);
+  assert.throws(() => resolveBenchmarkConfig({ model: 'gpt-4.1', concurrency: 65 }), /between 1 and 64/);
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-high-conc-'));
+  const resultsDir = path.join(outDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const cfgPath = path.join(outDir, 'resolved-config.json');
+  fs.writeFileSync(cfgPath, '{}', 'utf8');
+
+  const models = [
+    { id: 'model-a', model: 'm-a' },
+    { id: 'model-b', model: 'm-b' },
+  ];
+  const armSpec = { id: 'comp-a', adapter: 'sliding-window' };
+
+  try {
+    let activeGlobal = 0;
+    let peakGlobal = 0;
+    let activeDocker = 0;
+    let peakDocker = 0;
+
+    const mixedJobs = [];
+    for (let i = 0; i < 6; i += 1) {
+      mixedJobs.push({ benchId: 'B01', taskId: `b1-${i}`, modelSpec: models[i % 2], armSpec, workerPath: 'w.mjs' });
+      mixedJobs.push({ benchId: 'B05', taskId: `b5-${i}`, modelSpec: models[i % 2], armSpec, workerPath: 'w.mjs' });
+    }
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 12,
+        jobRetries: 0,
+        budget: null,
+        models,
+        manifest: { benchmarks: { B01: { requiresDocker: false }, B05: { requiresDocker: true } } },
+      },
+      configFilePath: cfgPath,
+      jobs: mixedJobs,
+      spawnFn: async ({ job }) => {
+        activeGlobal += 1;
+        peakGlobal = Math.max(peakGlobal, activeGlobal);
+        const isDocker = job.benchId === 'B05';
+        if (isDocker) {
+          activeDocker += 1;
+          peakDocker = Math.max(peakDocker, activeDocker);
+        }
+        await new Promise((r) => setTimeout(r, 35));
+        const jsonl = path.join(resultsDir, `${job.benchId}.jsonl`);
+        fs.appendFileSync(jsonl, JSON.stringify({
+          benchId: job.benchId, taskId: job.taskId, modelId: job.modelSpec.id, arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        if (isDocker) activeDocker -= 1;
+        activeGlobal -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.ok(peakGlobal > 4, `Expected peakGlobal > 4 at concurrency=12, got ${peakGlobal}`);
+    assert.ok(peakDocker <= 4, `Expected peakDocker <= 4, got ${peakDocker}`);
+
+    // Verify smooth 429 halving: at concurrency=12, active rate-limit signal caps global concurrency to 6 (not 1)
+    fs.writeFileSync(path.join(outDir, 'rate-limit-signal.json'), JSON.stringify({ at: Date.now() }), 'utf8');
+    let throttledActive = 0;
+    let throttledPeak = 0;
+    const throttleJobs = Array.from({ length: 12 }, (_, i) => ({
+      benchId: 'B01',
+      taskId: `th-${i}`,
+      modelSpec: models[i % 2],
+      armSpec,
+      workerPath: 'w.mjs',
+    }));
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 12,
+        jobRetries: 0,
+        budget: null,
+        models,
+        manifest: { benchmarks: { B01: { requiresDocker: false } } },
+      },
+      configFilePath: cfgPath,
+      jobs: throttleJobs,
+      spawnFn: async ({ job }) => {
+        throttledActive += 1;
+        throttledPeak = Math.max(throttledPeak, throttledActive);
+        await new Promise((r) => setTimeout(r, 35));
+        fs.appendFileSync(path.join(resultsDir, 'B01.jsonl'), JSON.stringify({
+          benchId: 'B01', taskId: job.taskId, modelId: job.modelSpec.id, arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        throttledActive -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.equal(throttledPeak, 6, `Expected 429 throttle peak=6 (floor(12/2)) rather than 1, got ${throttledPeak}`);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('Work-stealing transfers freed model slots up to maxGlobal when faster model drains', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-work-steal-'));
+  const resultsDir = path.join(outDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const cfgPath = path.join(outDir, 'resolved-config.json');
+  fs.writeFileSync(cfgPath, '{}', 'utf8');
+
+  const modelA = { id: 'model-a', model: 'm-a' };
+  const modelB = { id: 'model-b', model: 'm-b' };
+  const armSpec = { id: 'comp-a', adapter: 'sliding-window' };
+
+  try {
+    const activeByModel = { 'model-a': 0, 'model-b': 0 };
+    const peakByModel = { 'model-a': 0, 'model-b': 0 };
+
+    const jobs = [
+      { benchId: 'B01', taskId: 'b-fast', modelSpec: modelB, armSpec, workerPath: 'w.mjs' },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        benchId: 'B01',
+        taskId: `a-slow-${i}`,
+        modelSpec: modelA,
+        armSpec,
+        workerPath: 'w.mjs',
+      })),
+    ];
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 8,
+        jobRetries: 0,
+        budget: null,
+        models: [modelA, modelB],
+        manifest: { benchmarks: { B01: { requiresDocker: false } } },
+      },
+      configFilePath: cfgPath,
+      jobs,
+      spawnFn: async ({ job }) => {
+        const mid = job.modelSpec.id;
+        activeByModel[mid] += 1;
+        peakByModel[mid] = Math.max(peakByModel[mid], activeByModel[mid]);
+        await new Promise((r) => setTimeout(r, mid === 'model-b' ? 5 : 45));
+        fs.appendFileSync(path.join(resultsDir, 'B01.jsonl'), JSON.stringify({
+          benchId: 'B01', taskId: job.taskId, modelId: mid, arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        activeByModel[mid] -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.equal(peakByModel['model-b'], 1);
+    assert.equal(peakByModel['model-a'], 8, `Expected model-a to steal freed slots up to 8, got ${peakByModel['model-a']}`);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('Docker pending demand cap lets non-Docker model reach maxGlobal - maxDocker concurrency', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-docker-demand-cap-'));
+  const resultsDir = path.join(outDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const cfgPath = path.join(outDir, 'resolved-config.json');
+  fs.writeFileSync(cfgPath, '{}', 'utf8');
+
+  const modelA = { id: 'model-a', model: 'm-a' };
+  const modelB = { id: 'model-b', model: 'm-b' };
+  const armSpec = { id: 'comp-a', adapter: 'sliding-window' };
+
+  try {
+    const activeByModel = { 'model-a': 0, 'model-b': 0 };
+    const peakByModel = { 'model-a': 0, 'model-b': 0 };
+    let activeDocker = 0;
+    let peakDocker = 0;
+    let peakModelBWhileDockerActive = 0;
+
+    const jobs = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        benchId: 'B05',
+        taskId: `a-docker-${i}`,
+        modelSpec: modelA,
+        armSpec,
+        workerPath: 'w.mjs',
+      })),
+      ...Array.from({ length: 20 }, (_, i) => ({
+        benchId: 'B01',
+        taskId: `b-nondocker-${i}`,
+        modelSpec: modelB,
+        armSpec,
+        workerPath: 'w.mjs',
+      })),
+    ];
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 12,
+        jobRetries: 0,
+        budget: null,
+        models: [modelA, modelB],
+        manifest: {
+          benchmarks: {
+            B01: { requiresDocker: false },
+            B05: { requiresDocker: true },
+          },
+        },
+      },
+      configFilePath: cfgPath,
+      jobs,
+      spawnFn: async ({ job }) => {
+        const mid = job.modelSpec.id;
+        const isDocker = job.benchId === 'B05';
+        activeByModel[mid] += 1;
+        peakByModel[mid] = Math.max(peakByModel[mid], activeByModel[mid]);
+        if (isDocker) {
+          activeDocker += 1;
+          peakDocker = Math.max(peakDocker, activeDocker);
+        }
+        if (activeDocker > 0) {
+          peakModelBWhileDockerActive = Math.max(peakModelBWhileDockerActive, activeByModel['model-b']);
+        }
+        await new Promise((r) => setTimeout(r, isDocker ? 35 : 20));
+        fs.appendFileSync(path.join(resultsDir, `${job.benchId}.jsonl`), JSON.stringify({
+          benchId: job.benchId, taskId: job.taskId, modelId: mid, arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        if (isDocker) activeDocker -= 1;
+        activeByModel[mid] -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.ok(peakDocker <= 4, `Expected global dockerActive <= 4, got ${peakDocker}`);
+    assert.ok(peakByModel['model-b'] > 6, `Expected model-b peak > 6, got ${peakByModel['model-b']}`);
+    assert.equal(
+      peakModelBWhileDockerActive,
+      8,
+      `Expected model-b to reach 8 (12 - 4) concurrent slots while model-a holds 4 Docker slots, got ${peakModelBWhileDockerActive}`,
+    );
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('configurable dockerConcurrency unlocks >4 concurrent Docker slots up to cap', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-docker-cap-unlock-'));
+  const resultsDir = path.join(outDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const cfgPath = path.join(outDir, 'resolved-config.json');
+  fs.writeFileSync(cfgPath, '{}', 'utf8');
+
+  try {
+    const modelSpec = { id: 'm1', model: 'mock-1' };
+    const armSpec = { id: 'comp-a', adapter: 'sliding-window' };
+    let activeDocker = 0;
+    let peakDocker = 0;
+    const jobs = Array.from({ length: 16 }, (_, i) => ({
+      benchId: 'B05',
+      taskId: `docker-${i}`,
+      modelSpec,
+      armSpec,
+      workerPath: 'w.mjs',
+    }));
+
+    await runConcurrentJobs({
+      runConfig: {
+        outDir,
+        concurrency: 12,
+        dockerConcurrency: 8,
+        jobRetries: 0,
+        budget: null,
+        models: [modelSpec],
+        manifest: { benchmarks: { B05: { requiresDocker: true } } },
+      },
+      configFilePath: cfgPath,
+      jobs,
+      spawnFn: async ({ job }) => {
+        activeDocker += 1;
+        peakDocker = Math.max(peakDocker, activeDocker);
+        await new Promise((r) => setTimeout(r, 35));
+        fs.appendFileSync(path.join(resultsDir, `${job.benchId}.jsonl`), JSON.stringify({
+          benchId: job.benchId, taskId: job.taskId, modelId: 'm1', arm: 'comp-a',
+          status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        }) + '\n');
+        activeDocker -= 1;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    assert.ok(peakDocker > 4 && peakDocker <= 8, `Expected peakDocker in (4, 8], got ${peakDocker}`);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
