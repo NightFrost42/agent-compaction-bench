@@ -1,6 +1,6 @@
 # Agent Compaction Benchmark Sample Report (B01–B14)
 
-> Generated: 2026-12-02T17:33:58.986Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
+> Generated: 2026-12-02T18:17:36.938Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
 
 ## Evaluated Arms
 
@@ -34,8 +34,9 @@
 
 ## Metrics Protocol (Anti-Distortion Summary)
 
-- **Macro Ratio (`Macro %`) & Unified Denominator**: Section 3 `Mean Macro %`, `Mean Attempted Retention %`, and `Mean Completion %` all share the `allSamples` denominator to avoid partial-trigger inversion; `N/A (Floor)` denotes benchmark-level `uncompressed === 0%`; `[Low-Base]` flags `0 < pairedBaseAcc < 15`.
-- **Total-USD Cost Aggregation (`Total Cost Δ%`)**: Section 3 and Section 4 cost deltas aggregate total USD across all paired priced benchmarks rather than averaging per-benchmark percentages.
+- **Macro Ratio (`Macro %`) & Survivor-Free Pooled Δ pp**: Section 3 `Mean Macro %`, `Mean Attempted Retention %`, `Mean Completion %`, and `Pooled Δ pp` share the `allSamples` denominator (failed tasks score `0`; when `uncompressed` is incomplete, retention & `Pooled Δ pp` align to completed baseline taskIds), preventing partial-trigger and survivor-bias inversions; `N/A (Floor)` denotes benchmark-level `uncompressed === 0%`; `[Low-Base]` flags `0 < pairedBaseAcc < 15`.
+- **Dual Compression Metrics (`GeoMean R` vs `Cum R`)**: `GeoMean R (×)` measures single-step steady compression (`wireBeforeInput / wireAfterCompactionInput`) and remains the sole primary axis for Pareto Frontier, scatter, and Engineering Radar; `Cum R (×)` reports cumulative full-session peak-to-after compression (`paired uncompressed.peakWireInputTokens / wireAfterCompactionInput`) for cross-paper reference only.
+- **Full Spend (`Total USD`) vs Paired Deltas (`Cost Δ%` / `E2E Δ%`)**: Section 3 `Total USD` sums real USD across ALL non-`P0` attempted tasks (including failed runs); `Cost Δ%` and per-benchmark `E2E Δ%` pair strictly over mutually `completed` `taskId`s to prevent asymmetric crash shrinkage.
 - **Benchmark Origin & Stress Disclosures**: `Official` = unmodified upstream evaluation task (`B01, B03, B05–B14`); `Official+Stress` = upstream dataset augmented with stress checks (`B02` appends long review-log context padding and 4 programmatic formatting checks); `Synthetic` = built-in harness benchmarks (`P0` smoke calibration, `B04` multi-stage codebase audit). When non-`P0` synthetic benchmarks are present and `--official-only` is unset, `Official-Only` tables (excluding synthetic benchmarks) are also emitted.
 - **Inline Proxy Latency**: `wireIntercept` / `wireProxy` adapters transform payloads inline on the request path; when explicit compaction wall time is unavailable, compaction latency is reported as `N/A (inline)` and omitted from latency means.
 
@@ -44,7 +45,7 @@
 - Requests: **1792** | Input: 7,168,000 tok (Cached: 5,824,000 tok, **81.25%**) | Output: 358,400 tok | Cost: **\$9.4050 (\$9.40)**
 
 > - **Quality & Pareto Leader (GPT-4.1)**: `plugin-a` leads at **108.81%** Pooled Ret. (Pooled Acc=76.13%, Macro RoM=108.64%), GeoMean R=**3.27×**, Completion=**100.00%**; Pareto Frontier: `plugin-a` (Frontier (Best Quality)), `dsh-basic` (Frontier (High R)).
-> - **Head-to-Head vs `dsh-basic`**: `plugin-a` is **13W-1T-0L** by benchmark (**29W-27T-0L** by task), ΔAcc=**+26.79 pp**, ΔR=**-0.93×**, ΔCache=**+5.31 pp**, ΔComp=**+4284 ms**, Total Cost Δ=**+50.2%**.
+> - **Head-to-Head vs `dsh-basic`**: `plugin-a` is **13W-1T-0L** by benchmark (**29W-27T-0L** by task), ΔAcc=**+26.79 pp**, ΔR=**-0.93×**, ΔCache=**+5.31 pp**, ΔComp=**+3987 ms**, Total Cost Δ=**+50.2%**.
 > - **Reliability & Risks**: **1** incomplete/failed task(s), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1), **1** completed internal `AUDIT_RETRY` info event(s).
 
 ![Capability Profile (GPT-4.1)](./charts/capability-radar-gpt-4.1.svg)
@@ -72,7 +73,7 @@
 | B04 | Synthetic | Signal | `plugin-a` | 2/2 (2) | 95.00% | 95.00% | 100.00% | 95.00% vs 95.00% (n=2) | 0.00 pp | 100.00% | ↑0 / =2 / ↓0 / 0:0 | — (continuous) | — | 3.30× | 16400 / 16400 | 36.0 s | +50.0% | 62.0% / 42.0% / 84.0% | +31.6% | 0.0% |
 | B04 | Synthetic | Signal | `plugin-b-inline` | 2/2 (2) | 90.00% | 90.00% | 94.74% | 90.00% vs 95.00% (n=2) | -5.00 pp | 94.74% | ↑0 / =0 / ↓2 / 0:0 | — (continuous) | — | 1.80× | N/A (inline) | 52.0 s | +116.7% | 42.0% / 28.0% / 60.0% | +79.0% | 0.0% |
 | B05 | Official | Floor (0%) | `uncompressed` | 3/3 (0) | 0.00% | 0.00% | N/A (Floor) | 0.00% (Base) | 0.00 pp | N/A (Floor) | — (Base) | — | 56.67% | — | — / — | 181.7 s | 0.0% | — / 97.3% / 99.0% | 0.0% | 0.0% |
-| B05 | Official | Floor (0%) | `dsh-basic` | 2/3 (2) ⚠️ | 0.00% | 0.00% | N/A (Floor) | 0.00% vs 0.00% (n=2) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:2 | N/A (Floor) | 45.00% | 4.20× | 28500 / 28800 | 216.0 s | +18.9% | 94.5% / 10.5% / 87.0% | -51.4% | 0.0% |
+| B05 | Official | Floor (0%) | `dsh-basic` | 2/3 (2) ⚠️ | 0.00% | 0.00% | N/A (Floor) | 0.00% vs 0.00% (n=2) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:2 | N/A (Floor) | 45.00% | 4.20× | 28500 / 28800 | 216.0 s | +21.7% | 94.5% / 10.5% / 87.0% | -25.3% | 0.0% |
 | B05 | Official | Floor (0%) | `plugin-a` | 3/3 (3) | 33.33% | 33.33% | N/A (Floor) | 33.33% vs 0.00% (n=3) | +33.33 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:1 / 0→0:2 | N/A (Floor) | 76.67% | 3.30× | 39667 / 40800 | 216.7 s | +19.3% | 72.0% / 66.0% / 89.3% | +34.6% | +8.0% |
 | B05 | Official | Floor (0%) | `plugin-b-inline` | 3/3 (3) | 0.00% | 0.00% | N/A (Floor) | 0.00% vs 0.00% (n=3) | 0.00 pp | **N/A (Floor)** | 1→1:0 / 1→0:0 / 0→1:0 / 0→0:3 | N/A (Floor) | 56.67% | 2.20× | N/A (inline) | 320.0 s | +76.2% | 58.7% / 33.0% / 65.3% | +92.6% | +14.2% |
 | B06 | Official | Signal | `uncompressed` | 4/4 (0) | 50.00% | 50.00% | 100.00% | 50.00% (Base) | 0.00 pp | 100.00% | — (Base) | — | 82.50% | — | — / — | 139.0 s | 0.0% | — / 94.8% / 99.0% | 0.0% | 0.0% |
@@ -161,27 +162,27 @@
 
 ### 3. Arena Leaderboard & Pareto Analysis (Effective-Signal vs Floor/No-Signal Stratification)
 
-| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
-|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (Best Quality) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 74.73% | +3.84 pp | 3.27× | — | 13344 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
-| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 56.52% | -13.21 pp | 2.08× | — | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 48.33% | -22.03 pp | 4.19× | — | 9549 ms | 56.5 s | +10.5% | \$1.53 | -18.0% | +1.3% |
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Pooled Δ pp | GeoMean R (×) | Cum R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 13 | 100.00% | 76.13% | 108.81% | 108.64% | 74.73% | +6.16 pp | 3.27× | — | — | 14877 ms | 64.9 s | +21.0% | \$2.42 | +29.3% | +12.3% |
+| 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 56.52% | -12.75 pp | 2.08× | — | — | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 48.33% | -20.62 pp | 4.19× | — | — | 10369 ms | 56.5 s | +10.5% | \$1.59 | -14.1% | +1.3% |
 
-> Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` (task-weighted Ratio of Means across all non-`P0` benchmarks including `0→1` Floor rescues) alongside `Mean R (×)` and `Mean Completion %`; `Macro RoM %` reports equal-benchmark Ratio of Means. Both eliminate tiny-sample 200% ratio leverage. `Total Cost Δ%` aggregates total paired USD; `[Partial]` arms are excluded from Pareto dominance.
+> Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` alongside single-step `GeoMean R (×)` (`Cum R (×)` is a full-session reference column); `Pooled Δ pp` shares the exact aligned denominator (eliminating survivor bias). `Total USD` sums all attempted spend (incl. failed runs) while `Total Cost Δ%` pairs mutually completed tasks. `[Partial]` and `[Sub-Usable]` (< `40%`) arms are excluded from Pareto dominance.
 
 #### Official-Only Leaderboard (excluding synthetic `P0` / `B04`)
 
-| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Mean Δ pp | GeoMean R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
-|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `plugin-a` | ★ Frontier (Best Quality) | 12 | 100.00% | 75.43% | 109.25% | 109.59% | 73.17% | +4.16 pp | 3.27× | — | 13089 ms | 66.0 s | +20.5% | \$2.37 | +29.2% | +12.5% |
-| 2 | `plugin-b-inline` | — | 12 | 100.00% | 56.00% | 81.12% | 80.80% | 53.95% | -13.89 pp | 2.09× | — | N/A (inline) | 97.5 s | +78.1% | \$3.46 | +88.9% | +14.9% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -23.87 pp | 4.21× | — | 9412 ms | 57.6 s | +10.4% | \$1.50 | -18.1% | +1.4% |
+| Rank | Engine | Pareto | Signal Benches | Mean Completion % | Pooled Acc % | Pooled Ret. % | Macro RoM % | Mean Att. Acc % | Pooled Δ pp | GeoMean R (×) | Cum R (×) | Avg After Tok | Mean Comp ms | Mean E2E (s) | E2E Δ% | Total USD | Total Cost Δ% | Total Steps Δ% |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `plugin-a` | ★ Frontier (Best Quality) | 12 | 100.00% | 75.43% | 109.25% | 109.59% | 73.17% | +6.39 pp | 3.27× | — | — | 14820 ms | 66.0 s | +20.5% | \$2.37 | +29.2% | +12.5% |
+| 2 | `plugin-b-inline` | — | 12 | 100.00% | 56.00% | 81.12% | 80.80% | 53.95% | -13.04 pp | 2.09× | — | — | N/A (inline) | 97.5 s | +78.1% | \$3.46 | +88.9% | +14.9% |
+| 3 | `dsh-basic` | ★ Frontier (High R) | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -21.39 pp | 4.21× | — | — | 10338 ms | 57.6 s | +10.4% | \$1.56 | -14.1% | +1.4% |
 
 #### Floor / No-Signal Benchmarks (`uncompressed === 0%`, excluded from Pareto averages)
 
 | Bench | Engine | Comp/Att (Trig) | `0→1` Rescues | Partial Credit % | R (×) | Comp ms | Cost Δ% | Steps Δ% |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| B05 | `dsh-basic` | 2/3 (2) | 0 | 45.00% | 4.20× | 28800 | -51.4% | 0.0% |
+| B05 | `dsh-basic` | 2/3 (2) | 0 | 45.00% | 4.20× | 28800 | -25.3% | 0.0% |
 | B05 | `plugin-a` | 3/3 (3) | 1 | 76.67% | 3.30× | 40800 | +34.6% | +8.0% |
 | B05 | `plugin-b-inline` | 3/3 (3) | 0 | 56.67% | 2.20× | N/A (inline) | +92.6% | +14.2% |
 
@@ -189,8 +190,8 @@
 
 | Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
 |---|---:|---|---|---:|---:|---|---|---:|---|
-| `plugin-a` | 14 (56) | 13W-1T-0L | 29W-27T-0L | +26.79 pp | -0.93× | +4284 ms | +5.3 s (+9.3%) | +5.31 pp | +50.2% / +10.9% |
-| `plugin-b-inline` | 14 (56) | 7W-6T-1L | 20W-31T-5L | +7.88 pp | -2.10× | N/A (inline) | +34.9 s (+61.7%) | -15.05 pp | +119.4% / +13.0% |
+| `plugin-a` | 14 (56) | 13W-1T-0L | 29W-27T-0L | +26.79 pp | -0.93× | +3987 ms | +5.3 s (+9.3%) | +5.31 pp | +50.2% / +10.9% |
+| `plugin-b-inline` | 14 (56) | 7W-6T-1L | 20W-31T-5L | +7.88 pp | -2.10× | N/A (inline) | +34.9 s (+61.7%) | -15.18 pp | +119.4% / +13.0% |
 
 > 5-Dimension Deltas (`Competitor − dsh-basic`, excluding `P0` smoke): (1) Accuracy `Δ Acc (pp)`, (2) Compression Ratio `Δ R (×)`, (3) Compaction Wall Latency `Δ Comp (ms)`, (4) Steady KV Cache Hit `Δ Cache (pp)`, (5) Aggregated Total Cost & Steps `Total Cost Δ% / Steps Δ%`.
 
@@ -198,8 +199,8 @@
 
 | Competitor | Paired Benches (Tasks) | Bench W-T-L | Task W-T-L | Δ Acc (pp) | Δ R (×) | Δ Comp (ms) | Δ E2E (s / %) | Δ Cache (pp) | Total Cost Δ% / Steps Δ% |
 |---|---:|---|---|---:|---:|---|---|---:|---|
-| `plugin-a` | 13 (54) | 13W-0T-0L | 29W-25T-0L | +27.78 pp | -0.94× | +4214 ms | +5.2 s (+9.0%) | +4.79 pp | +50.1% / +11.1% |
-| `plugin-b-inline` | 13 (54) | 7W-6T-0L | 20W-31T-3L | +8.35 pp | -2.11× | N/A (inline) | +35.3 s (+61.3%) | -15.29 pp | +119.5% / +13.3% |
+| `plugin-a` | 13 (54) | 13W-0T-0L | 29W-25T-0L | +27.78 pp | -0.94× | +3941 ms | +5.2 s (+9.0%) | +5.06 pp | +50.1% / +11.1% |
+| `plugin-b-inline` | 13 (54) | 7W-6T-0L | 20W-31T-3L | +8.35 pp | -2.11× | N/A (inline) | +35.3 s (+61.3%) | -15.30 pp | +119.5% / +13.3% |
 
 ## Billing & Token Summary
 

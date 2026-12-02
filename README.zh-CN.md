@@ -310,7 +310,7 @@ node cli.mjs report \
 #   --include-extra-arms   纳入 results/ 中未在 resolved-config.json 声明的历史臂
 ```
 
-- **紧凑赛道（`core` / `full`）vs. 100K 同尺度长窗赛道（`--profile long-100k` / `--window-scale 100k`）**：默认 `core` / `full` 偏向 `<= 40K` 紧凑硬窗高压测试；若某个压缩方案因固定注入开销或异步压缩机制在紧凑硬窗下超过 50% 非 `P0` 任务触发严格硬窗拒收，报告会自动标记 **`[不适配紧凑硬窗]`（`[Window-Incompatible]`）** 并排除其紧凑窗帕累托支配（保留原始数据）。此时可使用 `--profile long-100k`（统一按 `contextWindow=100000` / 触发 `80K` / 保留 `16K` 覆盖全 6 大能力维度：`B01/B04/B13` 超长原生题与 `B02/B03/B06/B07/B09/B10/B11/B12/B14` 多任务 `chain:` 连续班次；如暂不测 Docker/Python，可直接加 `--benchmarks B01,B02,B03,B04,B11,B12,B13,B14` 跑纯 Node 4 维子集）或传入 `--window-scale 100k` 统一放大任意套件窗口。其中 `B06/B07/B09/B10` 连续班次为每个子任务现启独立干净容器/沙箱并复用同一对话流（`B10` 全程零人工假日志，同时统计总通过率与 `postCompactionTicketAcc` 压后工单准确率）。
+- **紧凑赛道（`core` / `full`）vs. 100K 同尺度长窗赛道（`--profile long-100k` / `--window-scale 100k`）**：默认 `core` / `full` 偏向 `<= 40K` 紧凑硬窗高压测试；若某个压缩方案因固定注入开销或异步压缩机制在紧凑硬窗下超过 50% 非 `P0` 任务触发严格硬窗拒收，报告会自动标记 **`[不适配紧凑硬窗]`（`[Window-Incompatible]`）** 并排除其紧凑窗帕累托支配（保留原始数据）。此时可使用 `--profile long-100k`（统一按 `contextWindow=100000` / 触发 `80K` / 保留 `10%` 尾即约 `8.4K–9.2K` 覆盖全 6 大能力维度：`B01/B04/B13` 超长原生题与 `B02/B03/B06/B07/B09/B10/B11/B12/B14` 多任务 `chain:` 连续班次；如暂不测 Docker/Python，可直接加 `--benchmarks B01,B02,B03,B04,B11,B12,B13,B14` 跑纯 Node 4 维子集）或传入 `--window-scale 100k` 统一放大任意套件窗口。其中 `B06/B07/B09/B10` 连续班次为每个子任务现启独立干净容器/沙箱并复用同一对话流（`B10` 全程零人工假日志，同时统计总通过率与 `postCompactionTicketAcc` 压后工单准确率）。
 - **断点续跑与失败重跑（`--resume` / `--retry-failed`）**：`--resume` 默认同时跳过 `completed` 与非瞬态确定性失败（如 `CONTEXT_LENGTH_EXCEEDED`、`COMPACTION_CAPACITY_BLOCKED` 等），同时自动补跑瞬态网络/网关错（`429/502/503/504`、`TIMEOUT`、`ABORTED`、`ECONNRESET`）及 `budget-capped`；升级插件或调整窗口后如需强制重跑确定性失败记录，追加 `--retry-failed`。
 
 ---

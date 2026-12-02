@@ -123,7 +123,7 @@ const rec = await runIsolatedArm({
       userText: 'Reply strictly with JSON: {"ready":true}',
       append: false,
       maxSteps: 1,
-      enableHistoryTools: false,
+      enableHistoryTools: true,
       autoCompactBeforeStep: false,
     });
 
@@ -146,7 +146,7 @@ const rec = await runIsolatedArm({
       userText: 'Briefly confirm in 1 sentence which 2 of the 5 fields were updated later in the session.',
       append: true,
       maxSteps: 2,
-      enableHistoryTools: false,
+      enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
 

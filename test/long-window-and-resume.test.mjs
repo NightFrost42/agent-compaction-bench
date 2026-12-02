@@ -13,7 +13,7 @@ import { isDeterministicNonTransientFailure, runConcurrentJobs } from '../lib/sc
 import { appendJsonl, loadResumeSkipState } from '../lib/session-runner.mjs';
 import { summarizeResultsDir } from '../lib/summarize.mjs';
 
-test('--profile long-100k and --window-scale 100k configure 100K/80K/16K strict windows without mutating core/full', () => {
+test('--profile long-100k and --window-scale 100k configure 100K/80K/10% strict windows without mutating core/full', () => {
   const manifest = loadCuratedManifest();
   const baseB01Threshold = manifest.benchmarks.B01.thresholdRatio;
   const baseB13Tasks = [...manifest.benchmarks.B13.curatedTaskIds];
@@ -24,13 +24,13 @@ test('--profile long-100k and --window-scale 100k configure 100K/80K/16K strict 
   assert.deepEqual(longCfg.windowOverride, {
     contextWindow: 100000,
     thresholdRatio: 0.80,
-    retainRatio: 0.16,
+    retainRatio: 0.10,
   });
   assert.equal(longCfg.effectiveWindow, 100000);
   for (const bid of longCfg.benchmarks) {
     assert.equal(longCfg.manifest.benchmarks[bid].contextWindow, 100000);
     assert.equal(longCfg.manifest.benchmarks[bid].thresholdRatio, 0.80);
-    assert.equal(longCfg.manifest.benchmarks[bid].retainRatio, 0.16);
+    assert.equal(longCfg.manifest.benchmarks[bid].retainRatio, 0.10);
     const budget = computeAlignedBudget({
       contextWindow: longCfg.models[0].contextWindow,
       effectiveWindow: longCfg.manifest.benchmarks[bid].contextWindow,
@@ -41,7 +41,7 @@ test('--profile long-100k and --window-scale 100k configure 100K/80K/16K strict 
     assert.equal(budget.controlledContextWindow, 100000);
     assert.equal(budget.expectedThresholdTokens, 80000);
     assert.equal(Math.round(budget.expectedThresholdTokens / 0.80), 100000);
-    assert.equal(budget.expectedRetainTokens, Math.floor((100000 - longCfg.maxTokens) * 0.16));
+    assert.equal(budget.expectedRetainTokens, Math.floor((100000 - longCfg.maxTokens) * 0.10));
   }
 
   // Caller manifest and core/full defaults remain untouched
@@ -79,7 +79,7 @@ test('--profile long-100k and --window-scale 100k configure 100K/80K/16K strict 
   assert.equal(scaledCfg.windowScale, '100k');
   assert.equal(scaledCfg.manifest.benchmarks.B01.contextWindow, 100000);
   assert.equal(scaledCfg.manifest.benchmarks.B11.thresholdRatio, 0.80);
-  assert.equal(scaledCfg.manifest.benchmarks.B11.retainRatio, 0.16);
+  assert.equal(scaledCfg.manifest.benchmarks.B11.retainRatio, 0.10);
   assert.throws(() => parseWindowScaleSpec('999k'), /Invalid --window-scale/);
 });
 

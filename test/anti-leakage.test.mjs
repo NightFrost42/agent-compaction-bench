@@ -28,6 +28,10 @@ test('Static anti-leakage verification across P0, B02, B03, B04, B10 workers', (
   assert.match(smokeSrc, /Unknown shard:/);
   assert.match(smokeSrc, /turn:\s*2[\s\S]*productionTimeoutSeconds from 35 to 55/);
   assert.match(smokeSrc, /for\s*\(\s*let t = 3;\s*t <= 13;/);
+  // P0 and B13 must keep enableHistoryTools: true across all runTurn steps so KV prefix stays identical
+  assert.doesNotMatch(smokeSrc, /enableHistoryTools:\s*false/, 'workers/smoke.mjs must keep enableHistoryTools: true for KV prefix stability');
+  const b13Src = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'b13.mjs'), 'utf8');
+  assert.doesNotMatch(b13Src, /enableHistoryTools:\s*false/, 'workers/b13.mjs must keep enableHistoryTools: true for KV prefix stability');
 
   // 2. B02 (b02.mjs): Turn 3 rule revision, Turns 4..10 neutral padding, zero leak in after-R1 prompt
   const b02Src = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'b02.mjs'), 'utf8');

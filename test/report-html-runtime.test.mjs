@@ -186,10 +186,14 @@ test('report.html inline script executes cleanly in node:vm and renders all sect
     assert.match(noisyRun.elements.get('benchTableHost').innerHTML, /<table[\s>].*B01.*B02/s);
     assert.match(noisyRun.elements.get('capChartHost').innerHTML, /<svg[\s>]/);
     assert.match(noisyRun.elements.get('engChartHost').innerHTML, /<svg[\s>]/);
-    assert.match(noisyRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*1× \(0%\).*5× \(-80%\)/s);
+    assert.match(noisyRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*0% \(1×\).*80% \(5×\)/s);
     assert.match(noisyRun.elements.get('paretoTitleTxt').textContent, /2D 帕累托前沿/);
-    assert.match(noisyRun.elements.get('engSub').textContent, /100\/\(1\+max\(0,E2E/);
+    assert.match(noisyRun.elements.get('engSub').textContent, /100\/\(1\+log2\(1\+max\(0,E2E/);
     assert.match(noisyHtml, /paretoScatter:/);
+    assert.match(noisyHtml, /subUsable:/);
+    assert.match(noisyHtml, /baselineIncomplete:/);
+    assert.match(noisyHtml, /cumR:/);
+    assert.match(noisyRun.elements.get('leaderboardCard').innerHTML, /累计 R \(×\)/);
 
     // 2) cacheRoutingNoise.detected = false (uncompressed R2-R6 = 94.0% >= 50%)
     const cleanOut = buildScenarioReport(path.join(tmpDir, 'clean'), {
@@ -215,6 +219,103 @@ test('report.html inline script executes cleanly in node:vm and renders all sect
     assert.match(cleanRun.elements.get('engChartHost').innerHTML, /<svg[\s>]/);
     assert.match(cleanRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*★ /s);
     assert.match(cleanRun.elements.get('paretoTitleTxt').textContent, /2D Pareto Frontier/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('report.html renders [BASELINE_INCOMPLETE] banner and [Sub-Usable] badges cleanly in node:vm', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-html-bi-'));
+  try {
+    const manifest = loadCuratedManifest();
+    const modelId = 'model-a';
+    const arms = ['uncompressed', 'dsh-basic', 'sliding-window'];
+    const recs = [];
+    const tasks = [
+      { id: 't1', baseStatus: 'completed', basePass: 1, dshPass: 1, swPass: 0 },
+      { id: 't2', baseStatus: 'completed', basePass: 1, dshPass: 0, swPass: 0 },
+      { id: 't3', baseStatus: 'failed', basePass: 0, dshPass: 1, swPass: 0 },
+    ];
+    for (const tk of tasks) {
+      recs.push({
+        benchId: 'B01',
+        taskId: tk.id,
+        modelId,
+        model: 'mock-model',
+        modelDisplay: 'Mock Model',
+        arm: 'uncompressed',
+        status: tk.baseStatus,
+        passed: tk.basePass,
+        total: 1,
+        accuracyPct: tk.basePass * 100,
+        R2ToR6SteadyPct: 92,
+        endToEndWallMs: 3000,
+        usd: 0.02,
+      });
+      recs.push({
+        benchId: 'B01',
+        taskId: tk.id,
+        modelId,
+        model: 'mock-model',
+        modelDisplay: 'Mock Model',
+        arm: 'dsh-basic',
+        status: 'completed',
+        passed: tk.dshPass,
+        total: 1,
+        accuracyPct: tk.dshPass * 100,
+        compactionTriggered: true,
+        compressionRatio: 2.5,
+        R2ToR6SteadyPct: 86,
+        endToEndWallMs: 4200,
+        usd: 0.015,
+      });
+      recs.push({
+        benchId: 'B01',
+        taskId: tk.id,
+        modelId,
+        model: 'mock-model',
+        modelDisplay: 'Mock Model',
+        arm: 'sliding-window',
+        status: 'completed',
+        passed: tk.swPass,
+        total: 1,
+        accuracyPct: tk.swPass * 100,
+        compactionTriggered: true,
+        compressionRatio: 7.0,
+        R2ToR6SteadyPct: 88,
+        endToEndWallMs: 3100,
+        usd: 0.01,
+      });
+    }
+    const b01 = summarizeBenchmarkRecords('B01', recs, {
+      name: manifest.benchmarks.B01.name,
+      origin: manifest.benchmarks.B01.origin,
+      armOrder: arms,
+    });
+    const out = generateReport({
+      outDir: path.join(tmpDir, 'out'),
+      benchmarks: { B01: b01 },
+      runConfig: {
+        profile: 'core',
+        arms: [
+          { id: 'uncompressed', adapter: 'uncompressed' },
+          { id: 'dsh-basic', adapter: 'dsh-basic' },
+          { id: 'sliding-window', adapter: 'generic-fn', entry: 'sliding-window' },
+        ],
+        models: [{ id: modelId, label: 'Mock Model', model: 'mock-model', contextWindow: 200000 }],
+      },
+      charts: true,
+      lang: 'zh',
+    });
+    const html = fs.readFileSync(out.reportHtmlPath, 'utf8');
+    const vmRun = executeReportHtmlScript(html);
+    assert.equal(vmRun.data.modelsData[modelId].baselineIncomplete.length, 1);
+    const execHtml = vmRun.elements.get('execSummary').innerHTML;
+    assert.match(execHtml, /\[BASELINE_INCOMPLETE\]/);
+    assert.match(execHtml, /B01 \(2\/3\)/);
+    assert.match(vmRun.elements.get('leaderboardCard').innerHTML, /低于可用线/);
+    assert.match(vmRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*Token 节省比例 %/s);
+    assert.match(vmRun.elements.get('engChartHost').innerHTML, /<svg[\s>]/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

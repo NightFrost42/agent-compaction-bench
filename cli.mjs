@@ -102,7 +102,7 @@ Usage:
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
   --profile <name>                   Preset suite (default: core = P0,B01..B04,B11..B14; long-100k = 100K 6-dim track)
-  --window-scale <100k>              Override contextWindow/thresholdRatio/retainRatio across all selected benchmarks (100k => 100K/0.80/0.16)
+  --window-scale <100k>              Override contextWindow/thresholdRatio/retainRatio across all selected benchmarks (100k => 100K/0.80/0.10)
   --benchmarks <csv>                 Override benchmarks (e.g. P0,B01,B11,B13)
   --arms <csv>                       Arm IDs from config or shorthands (default: uncompressed,dsh-basic,sliding-window; supports naive-summary, generic-fn:<path>, dsh-plugin:<path>)
   --no-dsh                           Pure-algorithm mode without DSH (defaults arms to uncompressed,sliding-window; skips vs dsh-basic table)

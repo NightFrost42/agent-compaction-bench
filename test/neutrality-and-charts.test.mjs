@@ -14,6 +14,11 @@ import {
   sanitizeModelSlug,
 } from '../lib/charts.mjs';
 import { loadCuratedManifest } from '../lib/config.mjs';
+import {
+  MIN_FRONTIER_QUALITY_PCT,
+  computeHeadToHeadVsBaseline,
+  computeParetoFrontier,
+} from '../lib/metrics.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
@@ -65,8 +70,11 @@ function makeRecord({
     totalCompactionWallMs: arm === 'uncompressed' ? null : (wireInterceptMode ? null : (triggered ? compMs : null)),
     wireInterceptMode,
     compactionSelfHitPct: arm === 'uncompressed' ? null : 65,
+    compactionSelfPct: arm === 'uncompressed' ? null : 65,
     r1CacheHitPct: arm === 'uncompressed' ? 88 : r1,
     r2ToR6SteadyHitPct: arm === 'uncompressed' ? 92 : r2,
+    R1Pct: arm === 'uncompressed' ? 88 : r1,
+    R2ToR6SteadyPct: arm === 'uncompressed' ? 92 : r2,
     usage: { input: 10000, cachedInput: 7500, output: 800, cacheHitPct: 75, usd },
     usd,
     totalSteps: steps,
@@ -323,9 +331,9 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     const paretoSvg = fs.readFileSync(path.join(outAllDir, `charts/pareto-scatter-${slug}.svg`), 'utf8');
     assert.match(paretoSvg, /^<svg xmlns=.*viewBox="0 0 760 440"/);
     assert.match(paretoSvg, /uncompressed baseline \(100%\)/);
-    assert.match(paretoSvg, /1× \(0%\)/);
-    assert.match(paretoSvg, /2× \(-50%\)/);
-    assert.match(paretoSvg, /5× \(-80%\)/);
+    assert.match(paretoSvg, /0% \(1×\)/);
+    assert.match(paretoSvg, /50% \(2×\)/);
+    assert.match(paretoSvg, /80% \(5×\)/);
     assert.match(paretoSvg, /★ /);
     assert.equal(summaryJson.charts['mock-model'].paretoSvg, `charts/pareto-scatter-${slug}.svg`);
     assert.match(capSvg, /^<svg xmlns=.*viewBox="0 0 760 /);
@@ -476,80 +484,388 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
   }
 });
 
-test('Engineering radar smooth E2E speed, token-savings compression (1-1/R)/0.80, dashed low-quality arms, and 2D Pareto scatter', () => {
-  const mkSummary = (benchId, armEntries) => {
-    const records = armEntries.flatMap(({ arm, passed, ratio, e2eMs, steps }) => ([
-      makeRecord({ benchId, taskId: 't1', arm, passed, total: 100, ratio, endToEndWallMs: e2eMs, steps }),
-      makeRecord({ benchId, taskId: 't2', arm, passed, total: 100, ratio, endToEndWallMs: e2eMs, steps }),
-    ]));
+test('Engineering radar log2 E2E speed, weighted cache, arm colors, Pareto >=40% gate, and Token Savings scatter axis', () => {
+  const mkSummary = (benchId, armEntries, { r2 = 85 } = {}) => {
+    const records = armEntries.flatMap(({ arm, passed, ratio, e2eMs, steps, count = 2 }) =>
+      Array.from({ length: count }, (_, idx) =>
+        makeRecord({ benchId, taskId: `t${idx + 1}`, arm, passed, total: 100, ratio, endToEndWallMs: e2eMs, steps, r2 }),
+      ),
+    );
     return summarizeBenchmarkRecords(benchId, records, { origin: 'official' });
   };
 
+  // Two benchmarks with unequal task counts (9 triggered @ 90% cache vs 1 triggered @ 10% cache -> weighted = 82.0%, not 50.0%)
   const b01 = mkSummary('B01', [
-    { arm: 'uncompressed', passed: 100, ratio: null, e2eMs: 10000, steps: 4 },
-    { arm: 'arm-fast-comp', passed: 92, ratio: 2.5, e2eMs: 28000, steps: 10 }, // +180% E2E, +150% steps, R=2.5x
-    { arm: 'arm-slower', passed: 90, ratio: 2.0, e2eMs: 29300, steps: 4 },    // +193% E2E, +0% steps, R=2.0x
-    { arm: 'arm-high-r', passed: 88, ratio: 5.0, e2eMs: 50000, steps: 5 },    // +400% E2E, R=5.0x
-    { arm: 'sliding-window', passed: 24, ratio: 3.0, e2eMs: 11000, steps: 4 }, // degraded 24% < 60
-  ]);
+    { arm: 'uncompressed', passed: 100, ratio: null, e2eMs: 10000, steps: 4, count: 9 },
+    { arm: 'dsh-basic', passed: 49.6, ratio: 2.2, e2eMs: 15000, steps: 5, count: 9 },
+    { arm: 'arm-fast-comp', passed: 92, ratio: 2.5, e2eMs: 28000, steps: 10, count: 9 }, // +180% E2E, R=2.5x (-60% tok)
+    { arm: 'arm-slower', passed: 90, ratio: 2.0, e2eMs: 29300, steps: 4, count: 9 },    // +193% E2E, R=2.0x (-50% tok)
+    { arm: 'arm-high-r', passed: 88, ratio: 5.0, e2eMs: 50000, steps: 5, count: 9 },    // +400% E2E, R=5.0x (-80% tok)
+    { arm: 'sliding-window', passed: 24, ratio: 7.0, e2eMs: 11000, steps: 4, count: 9 }, // sub-usable 24% < 40, extreme 7.0x (-85.7%)
+    { arm: 'head-drop', passed: 28, ratio: 4.5, e2eMs: 11000, steps: 4, count: 9 },      // sub-usable 28% < 40
+  ], { r2: 90 });
+
+  const b02 = mkSummary('B02', [
+    { arm: 'uncompressed', passed: 100, ratio: null, e2eMs: 10000, steps: 4, count: 1 },
+    { arm: 'dsh-basic', passed: 49.6, ratio: 2.2, e2eMs: 15000, steps: 5, count: 1 },
+    { arm: 'arm-fast-comp', passed: 92, ratio: 2.5, e2eMs: 28000, steps: 10, count: 1 },
+    { arm: 'arm-slower', passed: 90, ratio: 2.0, e2eMs: 29300, steps: 4, count: 1 },
+    { arm: 'arm-high-r', passed: 88, ratio: 5.0, e2eMs: 50000, steps: 5, count: 1 },
+    { arm: 'sliding-window', passed: 24, ratio: 7.0, e2eMs: 11000, steps: 4, count: 1 },
+    { arm: 'head-drop', passed: 28, ratio: 4.5, e2eMs: 11000, steps: 4, count: 1 },
+  ], { r2: 10 });
 
   const leaderboard = [
     { armName: 'uncompressed', rank: 1, paretoOptimal: false, pooledAttemptedRetentionPct: 100, meanCompletionPct: 100, weightedGeoMeanR: 1.0, e2eDeltaPct: 0, meanE2eSec: 10, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
-    { armName: 'arm-fast-comp', rank: 2, paretoOptimal: true, frontierRole: '★ Quality Leader', frontierRoleZh: '★ 质量领先', pooledAttemptedRetentionPct: 92, meanCompletionPct: 100, weightedGeoMeanR: 2.5, e2eDeltaPct: 180, meanE2eSec: 28, totalArmUsd: 0.2, totalStepsDeltaPct: 150 },
-    { armName: 'arm-slower', rank: 3, paretoOptimal: false, pooledAttemptedRetentionPct: 90, meanCompletionPct: 100, weightedGeoMeanR: 2.0, e2eDeltaPct: 193, meanE2eSec: 29.3, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
-    { armName: 'arm-high-r', rank: 4, paretoOptimal: true, frontierRole: '★ High Compression', frontierRoleZh: '★ 高压缩前沿', pooledAttemptedRetentionPct: 88, meanCompletionPct: 100, weightedGeoMeanR: 5.0, e2eDeltaPct: 400, meanE2eSec: 50, totalArmUsd: 0.2, totalStepsDeltaPct: 25 },
-    { armName: 'sliding-window', rank: 5, paretoOptimal: false, windowIncompatible: false, pooledAttemptedRetentionPct: 24, meanCompletionPct: 100, weightedGeoMeanR: 3.0, e2eDeltaPct: 10, meanE2eSec: 11, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+    { armName: 'dsh-basic', rank: 2, paretoOptimal: false, pooledAttemptedRetentionPct: 49.6, meanCompletionPct: 100, weightedGeoMeanR: 2.2, e2eDeltaPct: 50, meanE2eSec: 15, totalArmUsd: 0.2, totalStepsDeltaPct: 25 },
+    { armName: 'arm-fast-comp', rank: 3, paretoOptimal: true, frontierRole: '★ Frontier (Best Quality)', frontierRoleZh: '★ Frontier (质量领先)', pooledAttemptedRetentionPct: 92, meanCompletionPct: 100, weightedGeoMeanR: 2.5, e2eDeltaPct: 180, meanE2eSec: 28, totalArmUsd: 0.2, totalStepsDeltaPct: 150 },
+    { armName: 'arm-slower', rank: 4, paretoOptimal: false, pooledAttemptedRetentionPct: 90, meanCompletionPct: 100, weightedGeoMeanR: 2.0, e2eDeltaPct: 193, meanE2eSec: 29.3, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+    { armName: 'arm-high-r', rank: 5, paretoOptimal: true, frontierRole: '★ Frontier (High R)', frontierRoleZh: '★ Frontier (高压缩)', pooledAttemptedRetentionPct: 88, meanCompletionPct: 100, weightedGeoMeanR: 5.0, e2eDeltaPct: 400, meanE2eSec: 50, totalArmUsd: 0.2, totalStepsDeltaPct: 25 },
+    { armName: 'sliding-window', rank: 6, paretoOptimal: false, isSubUsable: true, windowIncompatible: false, pooledAttemptedRetentionPct: 24, meanCompletionPct: 100, weightedGeoMeanR: 7.0, e2eDeltaPct: 10, meanE2eSec: 11, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
+    { armName: 'head-drop', rank: 7, paretoOptimal: false, isSubUsable: true, windowIncompatible: false, pooledAttemptedRetentionPct: 28, meanCompletionPct: 100, weightedGeoMeanR: 4.5, e2eDeltaPct: 10, meanE2eSec: 11, totalArmUsd: 0.2, totalStepsDeltaPct: 0 },
   ];
 
   const viz = buildModelVisualizationData({
     modelId: 'mock-model',
-    benchmarks: { B01: b01 },
+    benchmarks: { B01: b01, B02: b02 },
     leaderboard,
-    noDsh: true,
+    noDsh: false,
   });
 
   const getArmPt = (armName, dimId) =>
     viz.engineering.series.find((s) => s.armName === armName)?.points.find((p) => p.dimId === dimId);
 
-  // 1) Smooth relative throughput E2E speed: never hits 0 at +180%/+193%/+400%, and +180% beats +193% with zero step double-penalty
-  assert.equal(getArmPt('arm-fast-comp', 'speed').score, 35.71);
-  assert.equal(getArmPt('arm-slower', 'speed').score, 34.13);
-  assert.equal(getArmPt('arm-high-r', 'speed').score, 20);
+  // 1) Smooth log2 relative E2E speed: 100/(1+log2(1+max(0,E2E Δ%)/100))
+  assert.equal(getArmPt('arm-fast-comp', 'speed').score, 40.23);
+  assert.equal(getArmPt('arm-slower', 'speed').score, 39.2);
+  assert.equal(getArmPt('arm-high-r', 'speed').score, 30.1);
   assert.ok(getArmPt('arm-fast-comp', 'speed').score > getArmPt('arm-slower', 'speed').score);
   assert.match(getArmPt('arm-fast-comp', 'speed').rawText, /\+180\.0% E2E \/ \+150\.0% steps/);
 
-  // 2) Token-savings compression score: R=2.5x -> 75.0 (-60% tok), R=2.0x -> 62.5 (-50% tok), R=5.0x -> 100 (-80% tok)
+  // 2) Task-weighted KV cache recovery: (9 * 90 + 1 * 10) / 10 = 82.0 (not unweighted 50.0)
+  assert.equal(getArmPt('arm-fast-comp', 'cache').score, 82);
+
+  // 3) Token-savings compression score: R=2.5x -> 75.0 (-60% tok), R=2.0x -> 62.5 (-50% tok), R=5.0x -> 100 (-80% tok)
   assert.equal(getArmPt('arm-fast-comp', 'compression').score, 75);
   assert.match(getArmPt('arm-fast-comp', 'compression').rawText, /2\.50× \(-60% tok\)/);
   assert.equal(getArmPt('arm-slower', 'compression').score, 62.5);
   assert.equal(getArmPt('arm-high-r', 'compression').score, 100);
 
-  // 3) Low-quality / sliding-window / uncompressed arms use low-fill dashed reference contour on Engineering Radar
+  // 4) dsh-basic at qualityScore=49.6 stays solid #2563EB (never dashed or grey); dashed ref arms retain distinct arm colors (never #94A3B8)
+  const dshSeries = viz.engineering.series.find((s) => s.armName === 'dsh-basic');
   const swSeries = viz.engineering.series.find((s) => s.armName === 'sliding-window');
+  const hdSeries = viz.engineering.series.find((s) => s.armName === 'head-drop');
   const baseSeries = viz.engineering.series.find((s) => s.armName === 'uncompressed');
   const compSeries = viz.engineering.series.find((s) => s.armName === 'arm-fast-comp');
-  assert.equal(swSeries.style.fillOpacity, 0.03);
-  assert.equal(swSeries.style.dash, '4 4');
+  assert.equal(dshSeries.style.dash, '');
+  assert.equal(dshSeries.style.stroke, '#2563EB');
+  assert.equal(compSeries.style.dash, '');
   assert.equal(baseSeries.style.fillOpacity, 0.03);
   assert.equal(baseSeries.style.dash, '4 4');
-  assert.equal(compSeries.style.dash, '');
+  assert.equal(swSeries.style.fillOpacity, 0.03);
+  assert.equal(swSeries.style.strokeWidth, 1.6);
+  assert.equal(swSeries.style.dash, '4 4');
+  assert.equal(hdSeries.style.dash, '4 4');
+  assert.notEqual(swSeries.style.stroke, '#94A3B8');
+  assert.notEqual(hdSeries.style.stroke, '#94A3B8');
+  assert.notEqual(swSeries.style.stroke, hdSeries.style.stroke);
 
-  // Also ensure arbitrary low-quality arm (<60) and windowIncompatible arm get dashed outline
-  leaderboard[2].pooledAttemptedRetentionPct = 55;
-  leaderboard[3].windowIncompatible = true;
-  const vizLow = buildModelVisualizationData({ modelId: 'mock-model', benchmarks: { B01: b01 }, leaderboard, noDsh: true });
-  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.dash, '4 4');
-  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.fillOpacity, 0.03);
+  // Also ensure 55% usable competitor stays solid, while windowIncompatible arm gets dashed outline in its own color
+  leaderboard[3].pooledAttemptedRetentionPct = 55;
+  leaderboard[4].windowIncompatible = true;
+  const vizLow = buildModelVisualizationData({ modelId: 'mock-model', benchmarks: { B01: b01, B02: b02 }, leaderboard, noDsh: false });
+  assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.dash, '');
   assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-high-r').style.dash, '4 4');
+  assert.notEqual(vizLow.engineering.series.find((s) => s.armName === 'arm-high-r').style.stroke, '#94A3B8');
 
-  // 4) Static Pareto scatter SVG renders hull, ticks, baseline 100%, frontier star, and Window-Incompatible X
-  const scatterSvg = renderParetoScatterSvg(vizLow, { modelDisplay: 'Mock Model', lang: 'en' });
-  assert.match(scatterSvg, /1× \(0%\)/);
-  assert.match(scatterSvg, /2× \(-50%\)/);
-  assert.match(scatterSvg, /3× \(-67%\)/);
-  assert.match(scatterSvg, /5× \(-80%\)/);
+  // 5) Static Pareto scatter SVG uses Token Savings % linear X-axis (2.5x -> -60% sits past 50% plot width even alongside 7.0x sliding-window)
+  const scatterSvg = renderParetoScatterSvg(viz, { modelDisplay: 'Mock Model', lang: 'en' });
+  assert.match(scatterSvg, /0% \(1×\)/);
+  assert.match(scatterSvg, /50% \(2×\)/);
+  assert.match(scatterSvg, /67% \(3×\)/);
+  assert.match(scatterSvg, /80% \(5×\)/);
+  assert.match(scatterSvg, /Token Savings % \(Geo R\)/);
   assert.match(scatterSvg, /uncompressed baseline \(100%\)/);
   assert.match(scatterSvg, /★ arm-fast-comp/);
-  assert.match(scatterSvg, /\[Win-Incompat\]/);
+  assert.match(scatterSvg, /sliding-window \[Sub-Usable\]/);
   assert.match(scatterSvg, /<polyline points="/);
+  // Check arm-fast-comp circle (R=2.5x, saved=60%, color=#D97706 -> solid frontier dot) sits > 50% across plotW (padL=68, plotW=666 -> > 401px)
+  const fastCircleMatch = scatterSvg.match(/<circle cx="([\d.]+)" cy="[\d.]+" r="6\.2" fill="#(?:D97706|059669)"/);
+  assert.ok(fastCircleMatch, 'Expected frontier solid circle for usable arm');
+  const cx = Number(fastCircleMatch[1]);
+  assert.ok((cx - 68) / 666 > 0.5, `Expected 2.5x (-60% tok) cx=${cx} to be past 50% plot width (plotW=666, padL=68)`);
+});
+
+test('Pareto MIN_FRONTIER_QUALITY_PCT = 40 blocks sub-usable extreme truncation while letting >=40% summaries compete', () => {
+  assert.equal(MIN_FRONTIER_QUALITY_PCT, 40);
+  const ranked = computeParetoFrontier([
+    { armName: 'quality-arm', pooledAttemptedRetentionPct: 91.0, weightedGeoMeanR: 2.4, meanCompletionPct: 100 },
+    { armName: 'summary-49', pooledAttemptedRetentionPct: 49.6, weightedGeoMeanR: 4.2, meanCompletionPct: 100 },
+    { armName: 'sliding-window-28', pooledAttemptedRetentionPct: 28.0, weightedGeoMeanR: 7.0, meanCompletionPct: 100 },
+    { armName: 'head-drop-18', pooledAttemptedRetentionPct: 18.0, weightedGeoMeanR: 9.0, meanCompletionPct: 100 },
+  ]);
+
+  const qRow = ranked.find((r) => r.armName === 'quality-arm');
+  const sumRow = ranked.find((r) => r.armName === 'summary-49');
+  const swRow = ranked.find((r) => r.armName === 'sliding-window-28');
+  const hdRow = ranked.find((r) => r.armName === 'head-drop-18');
+
+  assert.equal(qRow.paretoOptimal, true);
+  assert.equal(qRow.isSubUsable, false);
+  assert.equal(sumRow.paretoOptimal, true);
+  assert.equal(sumRow.isSubUsable, false);
+  assert.equal(sumRow.frontierRole, '★ Frontier (High R)');
+
+  assert.equal(swRow.paretoOptimal, false);
+  assert.equal(swRow.isSubUsable, true);
+  assert.equal(swRow.frontierRole, '— [Sub-Usable]');
+  assert.equal(swRow.frontierRoleZh, '— [低于可用线]');
+  assert.equal(swRow.rank, 3);
+
+  assert.equal(hdRow.paretoOptimal, false);
+  assert.equal(hdRow.isSubUsable, true);
+  assert.equal(hdRow.rank, 4);
+});
+
+test('[BASELINE_INCOMPLETE] aligns retention ratios strictly to completed uncompressed tasks without inflating to 190%+', () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-base-incomplete-'));
+  try {
+    // B01 has 5 tasks: uncompressed completes t1,t2 @ 80% mean (4/5 failed/aborted -> full attempted = 32%)
+    // Without fix, candidate scores 4/5 = 80% -> naive 80 / 32 = 250% inflation!
+    // Aligned to [t1, t2]: base = (100+60)/2 = 80%; algo-a scores (100+60)/2 = 80% -> 100.00%; algo-b fails t1 & passes t2 -> (0+60)/2 = 30% -> 37.50%.
+    const b01 = summarizeBenchmarkRecords('B01', [
+      makeRecord({ benchId: 'B01', taskId: 't1', arm: 'uncompressed', passed: 100, total: 100, status: 'completed', ratio: null }),
+      makeRecord({ benchId: 'B01', taskId: 't2', arm: 'uncompressed', passed: 60, total: 100, status: 'completed', ratio: null }),
+      makeRecord({ benchId: 'B01', taskId: 't3', arm: 'uncompressed', passed: 0, total: 100, status: 'failed', ratio: null, errorMessage: 'ABORTED' }),
+      makeRecord({ benchId: 'B01', taskId: 't4', arm: 'uncompressed', passed: 0, total: 100, status: 'failed', ratio: null, errorMessage: 'ABORTED' }),
+      makeRecord({ benchId: 'B01', taskId: 't5', arm: 'uncompressed', passed: 0, total: 100, status: 'failed', ratio: null, errorMessage: 'ABORTED' }),
+
+      makeRecord({ benchId: 'B01', taskId: 't1', arm: 'algo-a', passed: 100, total: 100, status: 'completed', ratio: 2.8 }),
+      makeRecord({ benchId: 'B01', taskId: 't2', arm: 'algo-a', passed: 60, total: 100, status: 'completed', ratio: 2.8 }),
+      makeRecord({ benchId: 'B01', taskId: 't3', arm: 'algo-a', passed: 100, total: 100, status: 'completed', ratio: 2.8 }),
+      makeRecord({ benchId: 'B01', taskId: 't4', arm: 'algo-a', passed: 80, total: 100, status: 'completed', ratio: 2.8 }),
+      makeRecord({ benchId: 'B01', taskId: 't5', arm: 'algo-a', passed: 60, total: 100, status: 'completed', ratio: 2.8 }),
+
+      makeRecord({ benchId: 'B01', taskId: 't1', arm: 'algo-b', passed: 0, total: 100, status: 'failed', ratio: null }),
+      makeRecord({ benchId: 'B01', taskId: 't2', arm: 'algo-b', passed: 60, total: 100, status: 'completed', ratio: 3.1 }),
+      makeRecord({ benchId: 'B01', taskId: 't3', arm: 'algo-b', passed: 100, total: 100, status: 'completed', ratio: 3.1 }),
+      makeRecord({ benchId: 'B01', taskId: 't4', arm: 'algo-b', passed: 100, total: 100, status: 'completed', ratio: 3.1 }),
+      makeRecord({ benchId: 'B01', taskId: 't5', arm: 'algo-b', passed: 100, total: 100, status: 'completed', ratio: 3.1 }),
+    ], { origin: 'official', armOrder: ['uncompressed', 'algo-a', 'algo-b'] });
+
+    // B02 has 2 completed tasks @ 100% for all arms
+    const b02 = summarizeBenchmarkRecords('B02', [
+      makeRecord({ benchId: 'B02', taskId: 'k1', arm: 'uncompressed', passed: 100, total: 100, status: 'completed', ratio: null }),
+      makeRecord({ benchId: 'B02', taskId: 'k2', arm: 'uncompressed', passed: 100, total: 100, status: 'completed', ratio: null }),
+      makeRecord({ benchId: 'B02', taskId: 'k1', arm: 'algo-a', passed: 100, total: 100, status: 'completed', ratio: 2.4 }),
+      makeRecord({ benchId: 'B02', taskId: 'k2', arm: 'algo-a', passed: 100, total: 100, status: 'completed', ratio: 2.4 }),
+      makeRecord({ benchId: 'B02', taskId: 'k1', arm: 'algo-b', passed: 50, total: 100, status: 'completed', ratio: 3.0 }),
+      makeRecord({ benchId: 'B02', taskId: 'k2', arm: 'algo-b', passed: 50, total: 100, status: 'completed', ratio: 3.0 }),
+    ], { origin: 'official', armOrder: ['uncompressed', 'algo-a', 'algo-b'] });
+
+    const out = generateReport({
+      outDir,
+      benchmarks: { B01: b01, B02: b02 },
+      noDsh: true,
+      lang: 'zh',
+      runConfig: {
+        profile: 'core',
+        arms: [
+          { id: 'uncompressed', adapter: 'uncompressed' },
+          { id: 'algo-a', adapter: 'generic-fn', entry: 'algo-a' },
+          { id: 'algo-b', adapter: 'generic-fn', entry: 'algo-b' },
+        ],
+      },
+    });
+
+    assert.equal(out.baselineIncomplete, true);
+    assert.deepEqual(out.baselineIncompleteByModel['mock-model'], [
+      { benchId: 'B01', completedCount: 2, attemptedCount: 5 },
+    ]);
+
+    const md = fs.readFileSync(out.reportPath, 'utf8');
+    assert.match(md, /\[BASELINE_INCOMPLETE\]/);
+    assert.match(md, /B01 \(2\/5\)/);
+    // Section 1 Attempted Retention % aligns to 2 completed baseline tasks & displays ⚠️ (100.00% ⚠️ for algo-a, 37.50% ⚠️ for algo-b)
+    assert.match(md, /\| B01 \|[^|]*\|[^|]*\| `algo-a` \| 5\/5 \(5\) \|[^|]*\| 80\.00% \| 100\.00% ⚠️ \|/);
+    assert.match(md, /\| B01 \|[^|]*\|[^|]*\| `algo-b` \| 4\/5 \(4\) ⚠️ \|[^|]*\| 72\.00% \| 37\.50% ⚠️ \|/);
+
+    const rowA = out.leaderboard['mock-model'].find((r) => r.armName === 'algo-a');
+    const rowB = out.leaderboard['mock-model'].find((r) => r.armName === 'algo-b');
+    // Pooled Acc % covers full 7 attempted tasks: (5*80 + 2*100)/7 = 85.71%
+    assert.equal(rowA.pooledAttemptedAccPct, 85.71);
+    // Pooled Ret. % aligns to completed baseline tasks: (2*80 + 2*100) / (2*80 + 2*100) = 100.00% (NO 190%+ inflation!)
+    assert.equal(rowA.pooledAttemptedRetentionPct, 100);
+    assert.equal(rowA.macroRatioOfMeansPct, 100);
+    // algo-b failed t1 on baseline completed set so numerator includes 0 -> (2*30 + 2*50)/(2*80 + 2*100) = 160/360 = 44.44%
+    assert.equal(rowB.pooledAttemptedRetentionPct, 44.44);
+    assert.equal(rowB.macroRatioOfMeansPct, 44.44);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('Audit regression: paired Cost/E2E deltas + full Total USD, survivor-free meanDeltaPp, capability alignment, geo avgR, task-weighted H2H/compMs, B10 chain tauMetrics, and dual Cum R', () => {
+  // 1) summarizeBenchmarkRecords: single-bench avgCompressionRatio uses geometric mean (2.0 & 0.5 -> 1.00, not arithmetic 1.25)
+  const bGeo = summarizeBenchmarkRecords('B01', [
+    makeRecord({ benchId: 'B01', taskId: 'g1', arm: 'uncompressed', passed: 1, total: 1 }),
+    makeRecord({ benchId: 'B01', taskId: 'g2', arm: 'uncompressed', passed: 1, total: 1 }),
+    makeRecord({ benchId: 'B01', taskId: 'g1', arm: 'geo-arm', passed: 1, total: 1, ratio: 2.0 }),
+    makeRecord({ benchId: 'B01', taskId: 'g2', arm: 'geo-arm', passed: 1, total: 1, ratio: 0.5 }),
+  ], { origin: 'official' });
+  assert.equal(bGeo.byModel['mock-model'].arms['geo-arm'].compactionTriggeredOnly.avgCompressionRatio, 1.0);
+  assert.equal(bGeo.byModel['mock-model'].arms['geo-arm'].allSamples.avgCompressionRatio, 1.0);
+
+  // 2) computeTauMetrics handles B10 chain subTasks
+  const b10Chain = summarizeBenchmarkRecords('B10', [
+    {
+      taskId: 'chain:retail:0+retail:1+airline:7+airline:8',
+      modelId: 'mock-model',
+      arm: 'comp-a',
+      status: 'completed',
+      passed: 3,
+      total: 4,
+      accuracyPct: 75,
+      details: {
+        isChain: true,
+        subTasks: [
+          { taskId: 'retail:0', passed: 1, policyFlip: false },
+          { taskId: 'retail:1', passed: 1, policyFlip: true },
+          { taskId: 'airline:7', passed: 1, policyFlip: false },
+          { taskId: 'airline:8', passed: 0, policyFlip: false },
+        ],
+      },
+    },
+  ], { origin: 'official' });
+  assert.deepEqual(b10Chain.byModel['mock-model'].arms['comp-a'].tauMetrics, {
+    pass1Pct: 75,
+    pass2Pct: null,
+    policyFlips: 1,
+    policyZeroFlipPct: 75,
+  });
+
+  // 3) Asymmetric failures: Cost Δ% & E2E Δ% pair mutually completed tasks; Total USD includes failed spend;
+  //    meanDeltaPp has zero survivor bias; capability radar aligns incomplete baseline;
+  //    meanCompMs & H2H compMs/cache are task-weighted; Cum R computes peak/after alongside Frontier GeoMean R
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-audit-6fixes-'));
+  try {
+    // B03 has 4 tasks: uncompressed completes only c1,c2 (80% avg) and fails c3,c4.
+    // arm-solid completes all 4 (80% on c1,c2 + 80% on c3,c4 => 80% overall, all 4 USD=$1.00/task = $4.00, E2E=20s, peak=100k/after=10k -> CumR=10x)
+    // arm-crashy completes only c1,c4 (100% on survivors, FAILS c2 with USD=$5.00 & c3 with USD=$5.00; on base-completed [c1,c2], arm-crashy = (100+0)/2 = 50% < arm-solid 80%!)
+    const b03Recs = [
+      { ...makeRecord({ benchId: 'B03', taskId: 'c1', arm: 'uncompressed', passed: 100, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 10000, ratio: null, compMs: 0 }), peakWireInputTokens: 100000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c2', arm: 'uncompressed', passed: 60, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 10000, ratio: null, compMs: 0 }), peakWireInputTokens: 100000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c3', arm: 'uncompressed', passed: 0, total: 100, status: 'failed', usd: 0.5, endToEndWallMs: 5000, ratio: null, compMs: 0 }) },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c4', arm: 'uncompressed', passed: 0, total: 100, status: 'failed', usd: 0.5, endToEndWallMs: 5000, ratio: null, compMs: 0 }) },
+
+      { ...makeRecord({ benchId: 'B03', taskId: 'c1', arm: 'dsh-basic', passed: 60, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 12000, ratio: 2.0, compMs: 1000, r2: 70 }), wireAfterCompactionInput: 20000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c2', arm: 'dsh-basic', passed: 60, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 12000, ratio: 2.0, compMs: 1000, r2: 70 }), wireAfterCompactionInput: 20000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c3', arm: 'dsh-basic', passed: 60, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 12000, ratio: 2.0, compMs: 1000, r2: 70 }), wireAfterCompactionInput: 20000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c4', arm: 'dsh-basic', passed: 60, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 12000, ratio: 2.0, compMs: 1000, r2: 70 }), wireAfterCompactionInput: 20000 },
+
+      { ...makeRecord({ benchId: 'B03', taskId: 'c1', arm: 'arm-solid', passed: 80, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c2', arm: 'arm-solid', passed: 80, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c3', arm: 'arm-solid', passed: 80, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c4', arm: 'arm-solid', passed: 80, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+
+      // arm-crashy: c1 completed (usd=2.0, e2e=20s), c2 failed (usd=5.0), c3 failed (usd=5.0), c4 completed (usd=2.0, e2e=20s)
+      { ...makeRecord({ benchId: 'B03', taskId: 'c1', arm: 'arm-crashy', passed: 100, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c2', arm: 'arm-crashy', passed: 0, total: 100, status: 'failed', usd: 5.0, endToEndWallMs: 30000, ratio: null, compMs: 3000 }) },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c3', arm: 'arm-crashy', passed: 0, total: 100, status: 'failed', usd: 5.0, endToEndWallMs: 30000, ratio: null, compMs: 3000 }) },
+      { ...makeRecord({ benchId: 'B03', taskId: 'c4', arm: 'arm-crashy', passed: 100, total: 100, status: 'completed', usd: 2.0, endToEndWallMs: 20000, ratio: 2.5, compMs: 3000, r2: 90 }), wireAfterCompactionInput: 10000 },
+    ];
+    // Add B10 (2 tasks, both complete for all, to test task-weighted meanCompMs & H2H compactionWallMs/cacheHitPp)
+    const b10Recs = ['t1', 't2'].flatMap((tid) => ([
+      { ...makeRecord({ benchId: 'B10', taskId: tid, arm: 'uncompressed', passed: 100, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 10000, ratio: null, compMs: 0 }), peakWireInputTokens: 100000 },
+      { ...makeRecord({ benchId: 'B10', taskId: tid, arm: 'dsh-basic', passed: 80, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 12000, ratio: 2.0, compMs: 1000, r2: 70 }), wireAfterCompactionInput: 20000 },
+      { ...makeRecord({ benchId: 'B10', taskId: tid, arm: 'arm-solid', passed: 90, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 15000, ratio: 2.5, compMs: 1000, r2: 80 }), wireAfterCompactionInput: 10000 },
+      { ...makeRecord({ benchId: 'B10', taskId: tid, arm: 'arm-crashy', passed: 50, total: 100, status: 'completed', usd: 1.0, endToEndWallMs: 15000, ratio: 2.5, compMs: 1000, r2: 80 }), wireAfterCompactionInput: 10000 },
+    ]));
+
+    const benchmarks = {
+      B03: summarizeBenchmarkRecords('B03', b03Recs, { origin: 'official', armOrder: ['uncompressed', 'dsh-basic', 'arm-solid', 'arm-crashy'] }),
+      B10: summarizeBenchmarkRecords('B10', b10Recs, { origin: 'official', armOrder: ['uncompressed', 'dsh-basic', 'arm-solid', 'arm-crashy'] }),
+    };
+
+    const rep = generateReport({
+      outDir,
+      benchmarks,
+      runConfig: {
+        profile: 'core',
+        arms: [
+          { id: 'uncompressed', adapter: 'uncompressed' },
+          { id: 'dsh-basic', adapter: 'dsh-basic' },
+          { id: 'arm-solid', adapter: 'generic-fn', entry: 'arm-solid' },
+          { id: 'arm-crashy', adapter: 'generic-fn', entry: 'arm-crashy' },
+        ],
+      },
+      lang: 'zh',
+    });
+
+    const rowSolid = rep.leaderboard['mock-model'].find((r) => r.armName === 'arm-solid');
+    const rowCrashy = rep.leaderboard['mock-model'].find((r) => r.armName === 'arm-crashy');
+
+    // (a) Cost Δ% pairs strictly mutually completed tasks:
+    // arm-solid completed & base-completed = c1,c2 (usd 2+2=4 vs 1+1=2) + B10 t1,t2 (usd 1+1=2 vs 1+1=2) -> paired 6 vs 4 = +50.0%
+    // arm-solid Total USD includes ALL attempted tasks = (2*4) + (1*2) = $10.00
+    assert.equal(rowSolid.totalPairedArmUsd, 6);
+    assert.equal(rowSolid.totalPairedBaseUsd, 4);
+    assert.equal(rowSolid.totalCostDeltaPct, 50);
+    assert.equal(rowSolid.totalArmUsd, 10);
+
+    // arm-crashy paired = B03 c1 ($2 vs $1) + B10 t1,t2 ($2 vs $2) => $4 vs $3 => +33.33%
+    // arm-crashy Total USD includes BOTH failed c2 ($5) & c3 ($5) => (2+5+5+2) + (1+1) = $16.00!
+    assert.equal(rowCrashy.totalPairedArmUsd, 4);
+    assert.equal(rowCrashy.totalPairedBaseUsd, 3);
+    assert.equal(rowCrashy.totalCostDeltaPct, 33.33);
+    assert.equal(rowCrashy.totalArmUsd, 16);
+
+    // (b) Survivor-free pooledDeltaPp: arm-solid beats arm-crashy on BOTH Pooled Ret.% and meanDeltaPp (no inversion!)
+    // arm-solid aligned: B03 [c1,c2]=(80+80)/2=80 (w=2), B10=(90+90)/2=90 (w=2) => arm=85 vs base=(80*2+100*2)/4=90 => -5.00 pp
+    // arm-crashy aligned: B03 [c1,c2]=(100+0)/2=50 (w=2), B10=50 (w=2) => arm=50 vs base=90 => -40.00 pp
+    assert.equal(rowSolid.pooledDeltaPp, -5);
+    assert.equal(rowSolid.meanDeltaPp, -5);
+    assert.equal(rowCrashy.pooledDeltaPp, -40);
+    assert.equal(rowCrashy.meanDeltaPp, -40);
+    assert.ok(rowSolid.pooledAttemptedRetentionPct > rowCrashy.pooledAttemptedRetentionPct);
+    assert.ok(rowSolid.meanDeltaPp > rowCrashy.meanDeltaPp);
+
+    // (c) Task-weighted meanCompMs on arm-solid: B03 has 4 tasks @ 3000ms, B10 has 2 tasks @ 1000ms => (4*3000 + 2*1000)/6 = 2333.33 ms (NOT unweighted 2000ms!)
+    assert.equal(rowSolid.meanCompMs, 2333.33);
+
+    // (d) Section 4 H2H task-weighted compMs & cacheHitPp on arm-solid vs dsh-basic:
+    // compMs delta: B03 4 tasks * (+2000ms) + B10 2 tasks * (0ms) => 8000 / 6 = +1333 ms (NOT unweighted +1000 ms)
+    // cache delta: B03 4 tasks * (+20pp) + B10 2 tasks * (+10pp) => 100 / 6 = +16.67 pp (NOT unweighted +15.00 pp)
+    const h2hSolid = rep.vsDshBasic['mock-model'].competitors.find((c) => c.armName === 'arm-solid');
+    assert.equal(h2hSolid.deltas.compactionWallMs, 1333);
+    assert.equal(h2hSolid.deltas.cacheHitPp, 16.67);
+
+    // (e) Dual Cum R = 10.00x (100k / 10k) disclosed alongside primary single-step Geo R = 2.50x
+    assert.equal(rowSolid.weightedGeoMeanR, 2.5);
+    assert.equal(rowSolid.cumulativeGeoMeanR, 10);
+    assert.equal(rowSolid.paretoOptimal, true);
+
+    const md = fs.readFileSync(rep.reportPath, 'utf8');
+    // Section 1 B03 Cost Δ% strictly pairs [c1, c2] on arm-solid: (2+2) vs (1+1) = +100.0%, and E2E Δ% pairs [c1, c2]: (20s+20s) vs (10s+10s) = +100.0%
+    assert.match(md, /\| B03 \|[^|]*\|[^|]*\| `arm-solid` \| 4\/4 \(4\) \|[^\n]*\| \+100\.0% \|[^|]*\| \+100\.0% \|/);
+    // Section 3 leaderboard header shows 累计 R (×) & 池化 Δ pp
+    assert.match(md, /\| 池化 Δ pp \| 加权几何 R \(×\) \| 累计 R \(×\) \|/);
+
+    // (f) Capability radar incomplete-baseline alignment: B03 uncompressed (c1=100, c2=60 -> 80%), arm-solid aligned on [c1,c2] = 80% -> deltaVsBase = 0.0 pp (not +48 pp!), arm-crashy aligned = 50% -> -30.0 pp!
+    const capViz = buildModelVisualizationData({
+      modelId: 'mock-model',
+      benchmarks: { B03: benchmarks.B03 },
+      leaderboard: rep.leaderboard['mock-model'],
+    });
+    const baseFidelity = capViz.capability.series.find((s) => s.armName === 'uncompressed')?.points.find((p) => p.dimId === 'fidelity');
+    const solidFidelity = capViz.capability.series.find((s) => s.armName === 'arm-solid')?.points.find((p) => p.dimId === 'fidelity');
+    const crashyFidelity = capViz.capability.series.find((s) => s.armName === 'arm-crashy')?.points.find((p) => p.dimId === 'fidelity');
+    assert.equal(baseFidelity.score, 80);
+    assert.equal(solidFidelity.score, 80);
+    assert.equal(solidFidelity.deltaVsBase, '+0.0 pp');
+    assert.equal(crashyFidelity.score, 50);
+    assert.equal(crashyFidelity.deltaVsBase, '-30.0 pp');
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
 });

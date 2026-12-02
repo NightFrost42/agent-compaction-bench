@@ -80,7 +80,7 @@ const rec = await runIsolatedArm({
       userText: 'Reply strictly with JSON: {"done":true}',
       append: true,
       maxSteps: 1,
-      enableHistoryTools: false,
+      enableHistoryTools: true,
       autoCompactBeforeStep: true,
     });
 

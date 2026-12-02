@@ -184,8 +184,11 @@ test('N-way Arena Leaderboard & Pareto Frontier ranks multiple arms dynamically'
     const md = fs.readFileSync(out.reportPath, 'utf8');
     assert.match(md, /Arena Leaderboard & Pareto Analysis/);
     assert.match(md, /\| 1 \| `plugin-v1` \| ★ Frontier \(Best Quality\) \|/);
-    assert.match(md, /\| `sliding-window` \| ★ Frontier \(High R\) \|/);
+    assert.match(md, /\| `sliding-window`[^|]*\| — \[Sub-Usable\] \|/);
     assert.match(md, /\| `dsh-basic` \| — \|/);
+    const swRow = out.leaderboard.m1.find((r) => r.armName === 'sliding-window');
+    assert.equal(swRow.paretoOptimal, false);
+    assert.equal(swRow.isSubUsable, true);
     assert.equal(out.leaderboard.m1.length, 3);
     // Section 4 Head-to-Head vs dsh-basic must always be emitted when !noDsh
     assert.match(md, /Head-to-Head vs `dsh-basic` \(Win\/Tie\/Loss & 5-Dimension Deltas\)/);
