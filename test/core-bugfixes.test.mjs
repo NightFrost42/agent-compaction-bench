@@ -14,7 +14,12 @@ import { generateReport } from '../lib/report.mjs';
 import { runConcurrentJobs } from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
-import { parseJudgeJson, resolvePythonExecutable } from '../workers/_common.mjs';
+import {
+  PYTHON_MODULE_PROBE_TIMEOUT_MS,
+  buildPythonModuleProbeScript,
+  parseJudgeJson,
+  resolvePythonExecutable,
+} from '../workers/_common.mjs';
 
 function makeSseText(content, { promptTokens = 1000, completionTokens = 20, model = 'mock-1' } = {}) {
   return (
@@ -1389,6 +1394,140 @@ test('createOpenAiPiAdapter normalizes legacy toolResult messages to DSH role=to
     assert.equal(seenMessages[3].source.toolName, 'find_user_id_by_name_zip');
   } finally {
     piWrap.dispose();
+  }
+});
+
+test('resolvePythonExecutable uses lightweight find_spec (45s timeout) and trusts explicit env override on ETIMEDOUT', () => {
+  assert.equal(PYTHON_MODULE_PROBE_TIMEOUT_MS, 45000);
+  const script = buildPythonModuleProbeScript('tau2');
+  assert.match(script, /importlib\.util\.find_spec\("tau2"\)/);
+  assert.doesNotMatch(script, /^\s*import\s+tau2\b/m);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-py-findspec-'));
+  const prevTau2 = process.env.TAU2_PYTHON;
+  const prevAppworld = process.env.APPWORLD_PYTHON;
+  const prevPyPath = process.env.PYTHONPATH;
+  delete process.env.TAU2_PYTHON;
+  delete process.env.APPWORLD_PYTHON;
+
+  try {
+    // 1) Real Python proof: find_spec succeeds WITHOUT executing package __init__.py body
+    let hasSystemPython = false;
+    for (const sysPy of (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'])) {
+      try {
+        execFileSync(sysPy, ['-c', 'import importlib.util'], { stdio: 'ignore', timeout: 5000, windowsHide: true });
+        hasSystemPython = true;
+        break;
+      } catch {}
+    }
+    if (hasSystemPython) {
+      const pkgRoot = path.join(tmpDir, 'pylibs');
+      const pkgDir = path.join(pkgRoot, '__acb_findspec_probe_pkg');
+      fs.mkdirSync(pkgDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(pkgDir, '__init__.py'),
+        'raise RuntimeError("MUST_NOT_EXECUTE_MODULE_BODY")\n',
+        'utf8',
+      );
+      process.env.PYTHONPATH = prevPyPath ? `${pkgRoot}${path.delimiter}${prevPyPath}` : pkgRoot;
+      const found = resolvePythonExecutable(
+        { cacheDir: tmpDir },
+        ['TAU2_PYTHON'],
+        [],
+        { requiredModule: '__acb_findspec_probe_pkg' },
+      );
+      assert.ok(found === 'python' || found === 'python3', `Expected find_spec match without executing __init__.py, got ${found}`);
+    }
+
+    // 2) Explicit env override (TAU2_PYTHON): transient ETIMEDOUT retries once and succeeds
+    const envPy = createFakeVenvExecutables(path.join(tmpDir, 'explicit-env-venv'));
+    const cachePy = createFakeVenvExecutables(path.join(tmpDir, 'tau2'));
+    process.env.TAU2_PYTHON = envPy;
+
+    let retryCalls = 0;
+    const retriedPath = resolvePythonExecutable(
+      { cacheDir: tmpDir },
+      ['TAU2_PYTHON'],
+      ['tau2'],
+      {
+        requiredModule: 'tau2',
+        probeModule: (candidate) => {
+          assert.equal(candidate, envPy);
+          retryCalls += 1;
+          return retryCalls === 1
+            ? { ok: false, timedOut: true, reason: 'probe timed out (45000ms: ETIMEDOUT)' }
+            : { ok: true, timedOut: false };
+        },
+      },
+    );
+    assert.equal(retriedPath, envPy);
+    assert.equal(retryCalls, 2);
+
+    // 3) Explicit env override still fails ETIMEDOUT after retry -> trusted directly (never downgraded to missing module)
+    let doubleTimeoutCalls = 0;
+    const trustedPath = resolvePythonExecutable(
+      { cacheDir: tmpDir },
+      ['TAU2_PYTHON'],
+      ['tau2'],
+      {
+        requiredModule: 'tau2',
+        probeModule: (candidate) => {
+          doubleTimeoutCalls += 1;
+          assert.equal(candidate, envPy);
+          return { ok: false, timedOut: true, reason: 'spawnSync python.exe ETIMEDOUT' };
+        },
+      },
+    );
+    assert.equal(trustedPath, envPy);
+    assert.equal(doubleTimeoutCalls, 2);
+
+    // 4) Explicit env override returning genuine non-timeout failure still skips to next working candidate
+    const missingEnvCalls = [];
+    const fallbackAfterMissing = resolvePythonExecutable(
+      { cacheDir: tmpDir },
+      ['TAU2_PYTHON'],
+      ['tau2'],
+      {
+        requiredModule: 'tau2',
+        probeModule: (candidate) => {
+          missingEnvCalls.push(candidate);
+          if (candidate === envPy) return { ok: false, timedOut: false, reason: 'find_spec failed' };
+          if (candidate === cachePy) return { ok: true, timedOut: false };
+          return { ok: false, timedOut: false, reason: 'unexpected' };
+        },
+      },
+    );
+    assert.equal(fallbackAfterMissing, cachePy);
+    assert.deepEqual(missingEnvCalls, [envPy, cachePy]);
+
+    // 5) Non-env cache candidate timing out skips to next working candidate
+    delete process.env.TAU2_PYTHON;
+    const secondVenvPy = createFakeVenvExecutables(path.join(tmpDir, '.venv-tau2'));
+    const cacheTimeoutCalls = [];
+    const skippedTimeoutCache = resolvePythonExecutable(
+      { cacheDir: tmpDir },
+      ['TAU2_PYTHON'],
+      ['tau2', '.venv-tau2'],
+      {
+        requiredModule: 'tau2',
+        probeModule: (candidate) => {
+          cacheTimeoutCalls.push(candidate);
+          if (candidate === cachePy) return { ok: false, timedOut: true, reason: 'spawnSync ETIMEDOUT' };
+          if (candidate === secondVenvPy) return { ok: true, timedOut: false };
+          return { ok: false, timedOut: false, reason: 'unexpected' };
+        },
+      },
+    );
+    assert.equal(skippedTimeoutCache, secondVenvPy);
+    assert.deepEqual(cacheTimeoutCalls, [cachePy, secondVenvPy]);
+  } finally {
+    if (prevTau2 === undefined) delete process.env.TAU2_PYTHON;
+    else process.env.TAU2_PYTHON = prevTau2;
+    if (prevAppworld === undefined) delete process.env.APPWORLD_PYTHON;
+    else process.env.APPWORLD_PYTHON = prevAppworld;
+    if (prevPyPath === undefined) delete process.env.PYTHONPATH;
+    else process.env.PYTHONPATH = prevPyPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

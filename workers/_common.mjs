@@ -201,36 +201,46 @@ export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt,
   }
 }
 
-function defaultProbePythonModule(pythonExe, requiredModule) {
+export const PYTHON_MODULE_PROBE_TIMEOUT_MS = 45000;
+
+export function buildPythonModuleProbeScript(requiredModule) {
   const mod = String(requiredModule ?? '').trim();
   if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(mod)) {
     throw new Error(`Invalid requiredModule name: "${requiredModule}"`);
   }
+  return `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(${JSON.stringify(mod)}) is not None else 1)`;
+}
+
+function defaultProbePythonModule(pythonExe, requiredModule, { timeoutMs = PYTHON_MODULE_PROBE_TIMEOUT_MS } = {}) {
+  const script = buildPythonModuleProbeScript(requiredModule);
   try {
-    execFileSync(pythonExe, ['-c', `import ${mod}`], {
+    execFileSync(pythonExe, ['-c', script], {
       env: {
         ...process.env,
         LITELLM_LOCAL_MODEL_COST_MAP: process.env.LITELLM_LOCAL_MODEL_COST_MAP ?? 'True',
       },
       stdio: ['ignore', 'ignore', 'pipe'],
-      timeout: 15000,
+      timeout: timeoutMs,
       windowsHide: true,
     });
-    return { ok: true };
+    return { ok: true, timedOut: false };
   } catch (err) {
+    const timedOut = err?.code === 'ETIMEDOUT' || err?.errno === 'ETIMEDOUT' || /ETIMEDOUT/i.test(String(err?.message ?? ''));
     const stderrText = Buffer.isBuffer(err?.stderr)
       ? err.stderr.toString('utf8')
       : String(err?.stderr ?? '');
     const lines = stderrText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const reason = (lines.length > 0 ? lines[lines.length - 1] : String(err?.message ?? 'import failed')).slice(0, 160);
-    return { ok: false, reason };
+    const reason = timedOut
+      ? `probe timed out (${timeoutMs}ms: ETIMEDOUT)`
+      : (lines.length > 0 ? lines[lines.length - 1] : String(err?.message ?? 'find_spec failed')).slice(0, 160);
+    return { ok: false, timedOut, reason };
   }
 }
 
 /**
  * Resolve a Python interpreter executable across env overrides, cache venvs, and system PATH.
- * When `requiredModule` is specified, candidates are probed with `import <requiredModule>` and
- * incomplete venvs are skipped until a working interpreter is found.
+ * When `requiredModule` is specified, candidates are probed with lightweight `importlib.util.find_spec`
+ * metadata checks and incomplete venvs are skipped until a working interpreter is found.
  */
 export function resolvePythonExecutable(
   runConfig,
@@ -264,20 +274,20 @@ export function resolvePythonExecutable(
   const candidates = [];
   const seen = new Set();
   const failures = [];
-  const addCandidate = (candidatePath, isFile) => {
+  const addCandidate = (candidatePath, isFile, { fromEnvVar = false, envKey = null } = {}) => {
     const dedupKey = isFile
       ? (process.platform === 'win32' ? path.resolve(candidatePath).toLowerCase() : path.resolve(candidatePath))
       : candidatePath;
     if (seen.has(dedupKey)) return;
     seen.add(dedupKey);
-    candidates.push(candidatePath);
+    candidates.push({ path: candidatePath, fromEnvVar, envKey });
   };
 
   for (const key of envVars) {
     const v = String(process.env[key] ?? '').trim();
     if (!v) continue;
     if (fs.existsSync(v)) {
-      addCandidate(v, true);
+      addCandidate(v, true, { fromEnvVar: true, envKey: key });
     } else {
       failures.push({ candidate: `${key}=${v}`, reason: 'path does not exist' });
     }
@@ -298,13 +308,26 @@ export function resolvePythonExecutable(
   }
 
   const probe = typeof probeModule === 'function' ? probeModule : defaultProbePythonModule;
+  const isTimedOutResult = (r) => Boolean(r && typeof r === 'object' && r.timedOut) || /ETIMEDOUT/i.test(String(r?.reason ?? ''));
   for (const candidate of candidates) {
-    const res = probe(candidate, requiredModule);
-    const ok = res === true || Boolean(res?.ok);
-    if (ok) return candidate;
+    let res = probe(candidate.path, requiredModule);
+    let ok = res === true || Boolean(res?.ok);
+    if (ok) return candidate.path;
+    if (candidate.fromEnvVar && isTimedOutResult(res)) {
+      // Retry once under concurrency I/O contention; if still ETIMEDOUT, trust explicit env override instead of rejecting it.
+      res = probe(candidate.path, requiredModule);
+      ok = res === true || Boolean(res?.ok);
+      if (ok) return candidate.path;
+      if (isTimedOutResult(res)) {
+        process.stderr.write(
+          `[PY-PROBE WARN] ${candidate.envKey || 'ENV'}=${candidate.path} timed out probing "${requiredModule}" (ETIMEDOUT); trusting explicit env override.\n`,
+        );
+        return candidate.path;
+      }
+    }
     failures.push({
-      candidate,
-      reason: (res && typeof res === 'object' ? res.reason : null) || `failed to import ${requiredModule}`,
+      candidate: candidate.path,
+      reason: (res && typeof res === 'object' ? res.reason : null) || `failed to locate ${requiredModule}`,
     });
   }
 
