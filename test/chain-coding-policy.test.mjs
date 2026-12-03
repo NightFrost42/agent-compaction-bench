@@ -438,12 +438,16 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
         if (spec.domain === 'retail') {
           assert.ok(spec.subTasks.length >= 35, `Expected >= 35 tickets in B10 long-100k retail chain, got ${tid}`);
         } else {
-          assert.ok(spec.subTasks.length >= 24, `Expected >= 24 tickets in B10 long-100k airline chain, got ${tid}`);
+          assert.equal(spec.domain, 'airline', `Unexpected B10 domain ${spec.domain} in ${tid}`);
+          assert.ok(spec.subTasks.length >= 40, `Expected >= 40 tickets in B10 long-100k airline chain, got ${tid}`);
         }
       }
     }
     if (bid === 'B10') {
-      const allB10Keys = overrides.flatMap((tid) => parseB10TaskSpec(tid).subTasks.map((s) => s.taskKey));
+      const specs = overrides.map((tid) => parseB10TaskSpec(tid));
+      assert.equal(specs.filter((s) => s.domain === 'airline').length, 1, 'Expected 1 airline chain in B10 long-100k');
+      assert.equal(specs.filter((s) => s.domain === 'retail').length, 3, 'Expected 3 retail chains in B10 long-100k');
+      const allB10Keys = specs.flatMap((s) => s.subTasks.map((t) => t.taskKey));
       assert.equal(new Set(allB10Keys).size, allB10Keys.length, 'Expected zero cross-chain overlap across B10 long-100k chains');
     }
   }

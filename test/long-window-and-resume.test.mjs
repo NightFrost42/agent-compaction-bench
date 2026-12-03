@@ -273,6 +273,8 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
     // Classifier checks
     assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'CONTEXT_LENGTH_EXCEEDED' }), true);
     assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'COMPACTION_CAPACITY_BLOCKED' }), true);
+    assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'SUMMARY_ALL_FAILED' }), true);
+    assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'ERROR', errorMessage: 'SUMMARY_ALL_FAILED: audit rejected all candidates' }), true);
     assert.equal(isDeterministicNonTransientFailure({ status: 'failed', hardWindowRejectCount: 2, errorCode: 'ERROR' }), true);
     assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'UPSTREAM_GATEWAY_ERROR', errorMessage: 'HTTP 502 Bad Gateway' }), false);
     assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'TIMEOUT', errorMessage: 'request timed out' }), false);
@@ -283,6 +285,7 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-done', modelId: 'm1', arm: 'a1', status: 'completed', passed: 1, total: 1 });
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-ctx', modelId: 'm1', arm: 'a1', status: 'failed', errorCode: 'CONTEXT_LENGTH_EXCEEDED', hardWindowRejectCount: 1 });
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-cap', modelId: 'm1', arm: 'a1', status: 'failed', errorCode: 'COMPACTION_CAPACITY_BLOCKED' });
+    appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-sumfail', modelId: 'm1', arm: 'a1', status: 'failed', errorCode: 'SUMMARY_ALL_FAILED' });
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-502', modelId: 'm1', arm: 'a1', status: 'failed', errorCode: 'UPSTREAM_GATEWAY_ERROR', errorMessage: '502 Bad Gateway' });
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-timeout', modelId: 'm1', arm: 'a1', status: 'failed', errorCode: 'TIMEOUT', errorMessage: 'ETIMEDOUT' });
     appendJsonl(resultsDir, 'B01', { benchId: 'B01', taskId: 't-budget', modelId: 'm1', arm: 'a1', status: 'budget-capped', errorCode: 'BUDGET_HARD_STOP' });
@@ -291,6 +294,7 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
     assert.equal(defaultState.completedKeys.has('B01::t-done::m1::a1'), true);
     assert.equal(defaultState.terminalFailKeys.has('B01::t-ctx::m1::a1'), true);
     assert.equal(defaultState.terminalFailKeys.has('B01::t-cap::m1::a1'), true);
+    assert.equal(defaultState.terminalFailKeys.has('B01::t-sumfail::m1::a1'), true);
     assert.equal(defaultState.skipKeys.has('B01::t-502::m1::a1'), false);
     assert.equal(defaultState.skipKeys.has('B01::t-timeout::m1::a1'), false);
     assert.equal(defaultState.skipKeys.has('B01::t-budget::m1::a1'), false);
@@ -298,7 +302,7 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
     const manifest = loadCuratedManifest();
     const model = { id: 'm1', model: 'mock-m1' };
     const armSpec = { id: 'a1', adapter: 'sliding-window' };
-    const samplingMap = { B01: { benchId: 'B01', taskIds: ['t-done', 't-ctx', 't-cap', 't-502', 't-timeout', 't-budget'] } };
+    const samplingMap = { B01: { benchId: 'B01', taskIds: ['t-done', 't-ctx', 't-cap', 't-sumfail', 't-502', 't-timeout', 't-budget'] } };
     const runCfgBase = {
       outDir: tmpDir,
       cacheDir: tmpDir,
@@ -319,9 +323,9 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
       completedKeys: defaultState.completedKeys,
       terminalFailKeys: defaultState.terminalFailKeys,
     });
-    assert.equal(planDefault.jobs.total, 6);
+    assert.equal(planDefault.jobs.total, 7);
     assert.equal(planDefault.jobs.completedSkipped, 1);
-    assert.equal(planDefault.jobs.terminalFailSkipped, 2);
+    assert.equal(planDefault.jobs.terminalFailSkipped, 3);
     assert.equal(planDefault.jobs.remaining, 3);
     assert.match(formatPreflightPlan(planDefault, { lang: 'en' }), /\[SKIP TERMINAL-FAIL\].*--retry-failed/);
 
@@ -359,7 +363,7 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
     });
     assert.equal(planRetry.jobs.completedSkipped, 1);
     assert.equal(planRetry.jobs.terminalFailSkipped, 0);
-    assert.equal(planRetry.jobs.remaining, 5);
+    assert.equal(planRetry.jobs.remaining, 6);
 
     const spawnedRetry = [];
     await runConcurrentJobs({
@@ -373,7 +377,7 @@ test('--resume skips deterministic non-transient failures by default, keeps tran
         return { code: 0, stdout: '', stderr: '' };
       },
     });
-    assert.deepEqual(spawnedRetry, ['t-ctx', 't-cap', 't-502', 't-timeout', 't-budget']);
+    assert.deepEqual(spawnedRetry, ['t-ctx', 't-cap', 't-sumfail', 't-502', 't-timeout', 't-budget']);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
