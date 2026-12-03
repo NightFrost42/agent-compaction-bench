@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 import { loadCuratedManifest } from '../lib/config.mjs';
 import { parseChainTaskId } from '../lib/dataset-utils.mjs';
 import { selectTaskIds } from '../lib/sampling.mjs';
+import { appendSyntheticTurn } from '../lib/session-runner.mjs';
+import { StandaloneSession } from '../lib/standalone-session.mjs';
 
 const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -186,7 +188,7 @@ test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-ta
     'utf8',
   );
 
-  // Fixture B03: 2 trajectories with distinct anchors & no unresolved errors
+  // Fixture B03: 2 trajectories with distinct anchors + colliding tool_use IDs (Grep:0, Read:0) across & within segments
   fs.writeFileSync(
     path.join(datasetsDir, 'b03_compact_bench.json'),
     JSON.stringify([
@@ -199,6 +201,20 @@ test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-ta
         ],
         H: [
           { role: 'user', content: 'Inspect src/alpha/router.mjs and verify initAlphaRouter config.' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'tool_use', id: 'Grep:0', name: 'Grep', input: { pattern: 'initAlphaRouter' } },
+              { type: 'tool_use', id: 'Read:0', name: 'Read', input: { file_path: 'src/alpha/router.mjs' } },
+            ],
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'Grep:0', content: 'src/alpha/router.mjs:12: export function initAlphaRouter() {}' },
+              { type: 'tool_result', tool_use_id: 'Read:0', content: 'Checked src/alpha/router.mjs lines 1-40.' },
+            ],
+          },
           { role: 'assistant', content: 'Checked src/alpha/router.mjs and confirmed initAlphaRouter handles routing.' },
         ],
       },
@@ -211,6 +227,32 @@ test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-ta
         ],
         H: [
           { role: 'user', content: 'Inspect src/beta/queue.mjs and check flushBetaQueue behavior.' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'tool_use', id: 'Grep:0', name: 'Grep', input: { pattern: 'flushBetaQueue' } },
+              { type: 'tool_use', id: 'Read:0', name: 'Read', input: { file_path: 'src/beta/queue.mjs' } },
+            ],
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'Grep:0', content: 'src/beta/queue.mjs:8: export function flushBetaQueue() {}' },
+              { type: 'tool_result', tool_use_id: 'Read:0', content: 'Verified src/beta/queue.mjs lines 1-30.' },
+            ],
+          },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'tool_use', id: 'Grep:0', name: 'Grep', input: { pattern: 'drain' } },
+            ],
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'Grep:0', content: 'src/beta/queue.mjs:25: drain complete.' },
+            ],
+          },
           { role: 'assistant', content: 'Verified src/beta/queue.mjs and flushBetaQueue drains cleanly.' },
         ],
       },
@@ -422,10 +464,30 @@ test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-ta
     assert.equal(b02Recs[1].status, 'completed');
     assert.equal(b02Recs[1].details.isChain, undefined);
 
-    // 2. B03 chain + single
+    // 2. B03 chain + single (verify colliding Grep:0 / Read:0 across & within segments stay 100% unique & paired)
+    const reqCountBeforeB03Uncomp = server.requests.length;
+    await runWorker('b03.mjs', 'chain:s1+s2', 'uncompressed');
+    const b03UncompReqs = server.requests.slice(reqCountBeforeB03Uncomp);
+    const b03FullConv = [...b03UncompReqs]
+      .filter((r) => Array.isArray(r.messages) && !JSON.stringify(r.messages).includes('Strict Factuality'))
+      .pop();
+    const wireToolCallIds = [];
+    const wireToolResultIds = [];
+    for (const msg of b03FullConv?.messages ?? []) {
+      if (msg.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+        for (const tc of msg.tool_calls) wireToolCallIds.push(tc.id);
+      } else if (msg.role === 'tool' && msg.tool_call_id) {
+        wireToolResultIds.push(msg.tool_call_id);
+      }
+    }
+    assert.equal(wireToolCallIds.length, 5);
+    assert.equal(new Set(wireToolCallIds).size, wireToolCallIds.length, `Duplicate wire tool_call_id in B03 chain: ${wireToolCallIds}`);
+    assert.deepEqual(wireToolCallIds, ['s1_Grep:0', 's1_Read:0', 's2_Grep:0', 's2_Read:0', 's2_Grep:0__2']);
+    assert.deepEqual(wireToolResultIds, wireToolCallIds);
+
     await runWorker('b03.mjs', 'chain:s1+s2');
     await runWorker('b03.mjs', 's1');
-    const b03Recs = readJsonlRecords(path.join(outDir, 'results'), 'B03');
+    const b03Recs = readJsonlRecords(path.join(outDir, 'results'), 'B03').filter((r) => r.arm === 'sliding-window');
     assert.equal(b03Recs[0].status, 'completed');
     assert.equal(b03Recs[0].details.isChain, true);
     assert.equal(b03Recs[0].details.subTasks.length, 2);
@@ -471,4 +533,71 @@ test('B02, B03, B11, B12, B14 workers execute both chain: sessions and single-ta
     await server.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('appendSyntheticTurn deduplicates duplicate callId per session while keeping tool-call and toolResult paired', () => {
+  const s1 = StandaloneSession.create('dedup-s1');
+  const modelSpec = { model: 'mock-model' };
+
+  appendSyntheticTurn(s1, {
+    turn: 1,
+    userText: 'First turn',
+    toolCalls: [{ id: 'Grep:0', name: 'Grep', arguments: '{"q":"a"}', result: 'alpha match' }],
+    assistantText: 'Done 1',
+    modelSpec,
+  });
+  appendSyntheticTurn(s1, {
+    turn: 2,
+    userText: 'Second turn',
+    toolCalls: [{
+      id: 'Grep:0',
+      name: 'Grep',
+      arguments: '{"q":"b"}',
+      result: 'beta match',
+      source: { kind: 'tool-result', callId: 'Grep:0', toolName: 'Grep', tag: 'custom' },
+    }],
+    assistantText: 'Done 2',
+    modelSpec,
+  });
+  appendSyntheticTurn(s1, {
+    turn: 3,
+    userText: 'Third turn',
+    toolCalls: [{ id: 'Grep:0', name: 'Grep', arguments: '{"q":"c"}', result: 'gamma match' }],
+    assistantText: 'Done 3',
+    modelSpec,
+  });
+
+  const msgs = s1.surface.nodes.map((seq) => s1.deriveEventMessage(s1.eventAt(seq)));
+  const toolCalls = [];
+  const toolResults = [];
+  for (const m of msgs) {
+    if (m.role === 'assistant' && Array.isArray(m.content)) {
+      for (const blk of m.content) {
+        if (blk.type === 'tool-call') toolCalls.push(blk.id);
+      }
+    } else if (m.role === 'toolResult') {
+      toolResults.push({ callId: m.source?.callId, tag: m.source?.tag });
+    }
+  }
+  assert.deepEqual(toolCalls, ['Grep:0', 'Grep:0__2', 'Grep:0__3']);
+  assert.deepEqual(toolResults, [
+    { callId: 'Grep:0', tag: undefined },
+    { callId: 'Grep:0__2', tag: 'custom' },
+    { callId: 'Grep:0__3', tag: undefined },
+  ]);
+
+  // Separate session instance starts clean without inheriting collisions from s1
+  const s2 = StandaloneSession.create('dedup-s2');
+  appendSyntheticTurn(s2, {
+    turn: 1,
+    userText: 'Fresh session turn',
+    toolCalls: [{ id: 'Grep:0', name: 'Grep', arguments: '{}', result: 'ok' }],
+    assistantText: 'Ack',
+    modelSpec,
+  });
+  const s2Msgs = s2.surface.nodes.map((seq) => s2.deriveEventMessage(s2.eventAt(seq)));
+  const s2Call = s2Msgs.find((m) => m.role === 'assistant' && m.content?.[0]?.type === 'tool-call');
+  const s2Res = s2Msgs.find((m) => m.role === 'toolResult');
+  assert.equal(s2Call.content[0].id, 'Grep:0');
+  assert.equal(s2Res.source.callId, 'Grep:0');
 });

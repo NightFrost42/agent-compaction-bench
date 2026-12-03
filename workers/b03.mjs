@@ -85,7 +85,7 @@ const rec = await runIsolatedArm({
   episodeFn: async ({ session, runTurn, maybeCompactDuringReplay }) => {
     let turnNum = 1;
 
-    const replayTrajectory = async (H) => {
+    const replayTrajectory = async (H, segIdx = 0) => {
       let pendingUser = null;
       let pendingToolUses = [];
       let collectedResults = [];
@@ -94,8 +94,10 @@ const rec = await runIsolatedArm({
         if (pendingToolUses.length === 0) return;
         const paired = pendingToolUses.map((tu, idx) => {
           const matched = collectedResults.find((tr) => tr.tool_use_id === tu.id) ?? collectedResults[idx];
+          const rawId = typeof tu.id === 'string' && tu.id.trim().length > 0 ? tu.id.trim() : null;
+          const scopedId = rawId ? (isChain ? `s${segIdx + 1}_${rawId}` : rawId) : undefined;
           return {
-            id: tu.id,
+            ...(scopedId ? { id: scopedId } : {}),
             name: tu.name,
             arguments: tu.arguments,
             result: matched?.content ?? '(ok)',
@@ -172,7 +174,7 @@ const rec = await runIsolatedArm({
         });
         await maybeCompactDuringReplay({ turnNum });
       }
-      await replayTrajectory(subItems[idx].H ?? []);
+      await replayTrajectory(subItems[idx].H ?? [], idx);
     }
 
     await runTurn({
