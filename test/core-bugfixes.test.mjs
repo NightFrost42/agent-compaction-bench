@@ -652,6 +652,8 @@ test('POST_COMPACTION_BUDGET_DRIFT audits oversized post-compaction contexts, em
     const b11 = summarizeBenchmarkRecords('B11', [
       { taskId: 't1', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
       { taskId: 't2', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
+      { taskId: 't3', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
+      { taskId: 't4', modelId: 'm1', arm: 'uncompressed', status: 'completed', passed: 1, total: 1, accuracyPct: 100 },
       {
         taskId: 't1', modelId: 'm1', arm: 'overweight-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
         compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 16200, peakWireInputTokens: 25000, replayHookUsed: true,
@@ -661,11 +663,27 @@ test('POST_COMPACTION_BUDGET_DRIFT audits oversized post-compaction contexts, em
         compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 15800, peakWireInputTokens: 24000, replayHookUsed: true,
       },
       {
+        taskId: 't3', modelId: 'm1', arm: 'overweight-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 16200, peakWireInputTokens: 25000, replayHookUsed: true,
+      },
+      {
+        taskId: 't4', modelId: 'm1', arm: 'overweight-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 2.0, alignedThresholdTokens: 12000, wireAfterCompactionInput: 15800, peakWireInputTokens: 24000, replayHookUsed: true,
+      },
+      {
         taskId: 't1', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
         compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4800, peakWireInputTokens: 12500, replayHookUsed: true,
       },
       {
-        taskId: 't2', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 0, total: 1, accuracyPct: 0,
+        taskId: 't2', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4900, peakWireInputTokens: 12300, replayHookUsed: true,
+      },
+      {
+        taskId: 't3', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 1, total: 1, accuracyPct: 100,
+        compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4800, peakWireInputTokens: 12500, replayHookUsed: true,
+      },
+      {
+        taskId: 't4', modelId: 'm1', arm: 'compliant-arm', status: 'completed', passed: 0, total: 1, accuracyPct: 0,
         compactionTriggered: true, compressionRatio: 3.5, alignedThresholdTokens: 12000, wireAfterCompactionInput: 4900, peakWireInputTokens: 12300, replayHookUsed: true,
       },
     ], { armOrder: ['uncompressed', 'overweight-arm', 'compliant-arm'] });

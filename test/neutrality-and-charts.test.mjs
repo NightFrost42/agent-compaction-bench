@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildDeterministicSummaryLines,
   buildModelVisualizationData,
+  computeParetoScatterLayout,
   escapeXml,
   renderCapabilityChartSvg,
   renderEngineeringRadarSvg,
@@ -18,6 +19,8 @@ import { loadCuratedManifest } from '../lib/config.mjs';
 import { sanitizeContainerName } from '../lib/docker-agent.mjs';
 import {
   MIN_FRONTIER_QUALITY_PCT,
+  PARETO_QUALITY_EPS,
+  PARETO_SAVED_PCT_EPS,
   computeHeadToHeadVsBaseline,
   computeParetoFrontier,
 } from '../lib/metrics.mjs';
@@ -333,8 +336,8 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     const engSvg = fs.readFileSync(path.join(outAllDir, `charts/engineering-radar-${slug}.svg`), 'utf8');
     const paretoSvg = fs.readFileSync(path.join(outAllDir, `charts/pareto-scatter-${slug}.svg`), 'utf8');
     assert.match(paretoSvg, /^<svg xmlns=.*viewBox="0 0 760 440"/);
-    assert.match(paretoSvg, /uncompressed baseline \(100%\)/);
-    assert.match(paretoSvg, /0% \(1×\)/);
+    assert.match(paretoSvg, /uncompressed baseline \(0% \/ 1×, 100%\)/);
+    assert.doesNotMatch(paretoSvg, />0% \(1×\)</);
     assert.match(paretoSvg, /50% \(2×\)/);
     assert.match(paretoSvg, /80% \(5×\)/);
     assert.match(paretoSvg, /★ /);
@@ -573,61 +576,82 @@ test('Engineering radar log2 E2E speed, weighted cache, arm colors, Pareto >=40%
   assert.notEqual(hdSeries.style.stroke, '#94A3B8');
   assert.notEqual(swSeries.style.stroke, hdSeries.style.stroke);
 
-  // Also ensure 55% usable competitor stays solid, while windowIncompatible arm gets dashed outline in its own color
-  leaderboard[3].pooledAttemptedRetentionPct = 55;
+  // Also ensure >=70% usable competitor stays solid, <70% gets dashed outline, and windowIncompatible gets dashed outline in its own color
+  leaderboard[3].pooledAttemptedRetentionPct = 75;
   leaderboard[4].windowIncompatible = true;
   const vizLow = buildModelVisualizationData({ modelId: 'mock-model', benchmarks: { B01: b01, B02: b02 }, leaderboard, noDsh: false });
   assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-slower').style.dash, '');
   assert.equal(vizLow.engineering.series.find((s) => s.armName === 'arm-high-r').style.dash, '4 4');
   assert.notEqual(vizLow.engineering.series.find((s) => s.armName === 'arm-high-r').style.stroke, '#94A3B8');
 
-  // 5) Static Pareto scatter SVG uses Token Savings % linear X-axis (2.5x -> -60% sits past 50% plot width even alongside 7.0x sliding-window)
+  leaderboard[3].pooledAttemptedRetentionPct = 55;
+  const vizSub = buildModelVisualizationData({ modelId: 'mock-model', benchmarks: { B01: b01, B02: b02 }, leaderboard, noDsh: false });
+  assert.equal(vizSub.engineering.series.find((s) => s.armName === 'arm-slower').style.dash, '4 4');
+
+  // 5) Static Pareto scatter SVG focuses X-axis on compacting arms (xMin > 0, no 0% (1x) orphan space)
   const scatterSvg = renderParetoScatterSvg(viz, { modelDisplay: 'Mock Model', lang: 'en' });
-  assert.match(scatterSvg, /0% \(1×\)/);
+  assert.doesNotMatch(scatterSvg, /0% \(1×\)/);
   assert.match(scatterSvg, /50% \(2×\)/);
   assert.match(scatterSvg, /67% \(3×\)/);
   assert.match(scatterSvg, /80% \(5×\)/);
   assert.match(scatterSvg, /Token Savings % \(Geo R\)/);
-  assert.match(scatterSvg, /uncompressed baseline \(100%\)/);
+  assert.match(scatterSvg, /uncompressed baseline \(0% \/ 1×, 100%\)/);
   assert.match(scatterSvg, /★ arm-fast-comp/);
   assert.match(scatterSvg, /sliding-window \[Sub-Usable\]/);
   assert.match(scatterSvg, /<polyline points="/);
-  // Check arm-fast-comp circle (R=2.5x, saved=60%, color=#D97706 -> solid frontier dot) sits > 50% across plotW (padL=68, plotW=666 -> > 401px)
+  // Check arm-fast-comp circle (R=2.5x, saved=60%) sits inside plot area [padL=68, padL+plotW=734]
   const fastCircleMatch = scatterSvg.match(/<circle cx="([\d.]+)" cy="[\d.]+" r="6\.2" fill="#(?:D97706|059669)"/);
   assert.ok(fastCircleMatch, 'Expected frontier solid circle for usable arm');
   const cx = Number(fastCircleMatch[1]);
-  assert.ok((cx - 68) / 666 > 0.5, `Expected 2.5x (-60% tok) cx=${cx} to be past 50% plot width (plotW=666, padL=68)`);
+  assert.ok(cx > 68 && cx < 734, `Expected 2.5x (-60% tok) cx=${cx} to be inside plot bounds`);
 });
 
-test('Pareto MIN_FRONTIER_QUALITY_PCT = 40 blocks sub-usable extreme truncation while letting >=40% summaries compete', () => {
-  assert.equal(MIN_FRONTIER_QUALITY_PCT, 40);
+test('Pareto MIN_FRONTIER_QUALITY_PCT = 70 and linear Token Savings (±3.0%) gate Frontier dominance cleanly', () => {
+  assert.equal(MIN_FRONTIER_QUALITY_PCT, 70);
+  assert.equal(PARETO_QUALITY_EPS, 1.0);
+  assert.equal(PARETO_SAVED_PCT_EPS, 3.0);
+
+  // 1. Sub-usable gate blocks < 70% arms (including 69.39% / 6.38x and 53.65% / 11.91x) while keeping rank ordering intact
   const ranked = computeParetoFrontier([
-    { armName: 'quality-arm', pooledAttemptedRetentionPct: 91.0, weightedGeoMeanR: 2.4, meanCompletionPct: 100 },
-    { armName: 'summary-49', pooledAttemptedRetentionPct: 49.6, weightedGeoMeanR: 4.2, meanCompletionPct: 100 },
-    { armName: 'sliding-window-28', pooledAttemptedRetentionPct: 28.0, weightedGeoMeanR: 7.0, meanCompletionPct: 100 },
-    { armName: 'head-drop-18', pooledAttemptedRetentionPct: 18.0, weightedGeoMeanR: 9.0, meanCompletionPct: 100 },
+    { armName: 'quality-arm', pooledAttemptedRetentionPct: 98.12, weightedGeoMeanR: 5.28, meanCompletionPct: 100 }, // saved=81.06%
+    { armName: 'dsh-basic', pooledAttemptedRetentionPct: 69.39, weightedGeoMeanR: 6.38, meanCompletionPct: 100 },   // saved=84.33%, <70%
+    { armName: 'sliding-window', pooledAttemptedRetentionPct: 53.65, weightedGeoMeanR: 11.91, meanCompletionPct: 100 }, // saved=91.60%, <70%
+    { armName: 'head-drop', pooledAttemptedRetentionPct: 18.0, weightedGeoMeanR: 9.0, meanCompletionPct: 100 },
   ]);
 
   const qRow = ranked.find((r) => r.armName === 'quality-arm');
-  const sumRow = ranked.find((r) => r.armName === 'summary-49');
-  const swRow = ranked.find((r) => r.armName === 'sliding-window-28');
-  const hdRow = ranked.find((r) => r.armName === 'head-drop-18');
+  const dshRow = ranked.find((r) => r.armName === 'dsh-basic');
+  const swRow = ranked.find((r) => r.armName === 'sliding-window');
+  const hdRow = ranked.find((r) => r.armName === 'head-drop');
 
   assert.equal(qRow.paretoOptimal, true);
   assert.equal(qRow.isSubUsable, false);
-  assert.equal(sumRow.paretoOptimal, true);
-  assert.equal(sumRow.isSubUsable, false);
-  assert.equal(sumRow.frontierRole, '★ Frontier (High R)');
+  assert.equal(qRow.frontierRole, '★ Frontier (Best Quality)');
+
+  assert.equal(dshRow.paretoOptimal, false);
+  assert.equal(dshRow.isSubUsable, true);
+  assert.equal(dshRow.frontierRole, '— [Sub-Usable]');
+  assert.equal(dshRow.frontierRoleZh, '— [低于可用线]');
+  assert.equal(dshRow.rank, 2);
 
   assert.equal(swRow.paretoOptimal, false);
   assert.equal(swRow.isSubUsable, true);
   assert.equal(swRow.frontierRole, '— [Sub-Usable]');
-  assert.equal(swRow.frontierRoleZh, '— [低于可用线]');
   assert.equal(swRow.rank, 3);
-
   assert.equal(hdRow.paretoOptimal, false);
   assert.equal(hdRow.isSubUsable, true);
   assert.equal(hdRow.rank, 4);
+
+  // 2. Linear Token Savings ±3.0% dead-zone blocks noisy +2.5% gain from claiming Frontier (Balanced / High R)
+  const deadZoneTest = computeParetoFrontier([
+    { armName: 'leader', pooledAttemptedRetentionPct: 98.12, weightedGeoMeanR: 5.28, meanCompletionPct: 100 },       // saved=81.06%
+    { armName: 'within-deadzone', pooledAttemptedRetentionPct: 75.0, weightedGeoMeanR: 6.10, meanCompletionPct: 100 }, // saved=83.61% (+2.55% < 3.0%)
+    { armName: 'real-high-r', pooledAttemptedRetentionPct: 75.0, weightedGeoMeanR: 6.80, meanCompletionPct: 100 }, // saved=85.29% (+4.23% > 3.0%)
+  ]);
+  assert.equal(deadZoneTest.find((r) => r.armName === 'leader').paretoOptimal, true);
+  assert.equal(deadZoneTest.find((r) => r.armName === 'within-deadzone').paretoOptimal, false);
+  assert.equal(deadZoneTest.find((r) => r.armName === 'real-high-r').paretoOptimal, true);
+  assert.equal(deadZoneTest.find((r) => r.armName === 'real-high-r').frontierRole, '★ Frontier (High R)');
 });
 
 test('[BASELINE_INCOMPLETE] aligns retention ratios strictly to completed uncompressed tasks without inflating to 190%+', () => {
@@ -940,4 +964,123 @@ test('JIT A/B harness fixes: sanitizeContainerName collision-free, x-acb-wire-ph
     totalCallsUsed: 2,
     sid: 'sess-jit-1',
   });
+});
+
+test('2D Pareto scatter layout focuses X-axis and places dense 7-arm labels with zero pairwise box overlaps', () => {
+  const densePoints = [
+    { armName: 'uncompressed', isBase: true, retentionPct: 100, geoR: 1.0, savedTokPct: 0, style: { stroke: '#64748B' } },
+    { armName: 'arm-v080', isBase: false, retentionPct: 98.12, geoR: 5.28, savedTokPct: 81.06, paretoOptimal: true, style: { stroke: '#059669' } },
+    { armName: 'naive-summary', isBase: false, retentionPct: 72.56, geoR: 5.41, savedTokPct: 81.52, paretoOptimal: false, style: { stroke: '#7C3AED' } },
+    { armName: 'arm-v071', isBase: false, retentionPct: 72.43, geoR: 4.23, savedTokPct: 76.36, paretoOptimal: false, style: { stroke: '#D97706' } },
+    { armName: 'dsh-basic', isBase: false, retentionPct: 69.39, geoR: 6.38, savedTokPct: 84.33, paretoOptimal: false, isSubUsable: true, style: { stroke: '#2563EB' } },
+    { armName: 'arm-inline', isBase: false, retentionPct: 54.75, geoR: 2.77, savedTokPct: 63.90, paretoOptimal: false, isSubUsable: true, style: { stroke: '#DC2626' } },
+    { armName: 'sliding-window', isBase: false, retentionPct: 53.65, geoR: 11.91, savedTokPct: 91.60, paretoOptimal: false, isSubUsable: true, isDegraded: true, style: { stroke: '#0891B2' } },
+  ];
+
+  const layout = computeParetoScatterLayout(densePoints, {
+    plotLeft: 68,
+    plotTop: 74,
+    plotW: 666,
+    plotH: 274,
+    lang: 'zh',
+    minGatePct: MIN_FRONTIER_QUALITY_PCT,
+  });
+  assert.ok(layout.xMin > 0, `Expected focused xMin > 0, got ${layout.xMin}`);
+  assert.equal(layout.items.length, 6, 'uncompressed baseline point should remain on top dashed line, not squashing X=0');
+
+  const svg = renderParetoScatterSvg({ modelId: 'mock-dense', pareto: { isCustomWeight: false, points: densePoints } }, { modelDisplay: 'Mock Dense', lang: 'zh' });
+  assert.doesNotMatch(svg, />0% \(1×\)</);
+  assert.match(svg, /uncompressed 基线 \(0% \/ 1×, 100%\)/);
+  assert.match(svg, /dsh-basic \[低于可用线\]/);
+  assert.match(svg, /sliding-window \[低于可用线\]/);
+
+  const boxes = [...svg.matchAll(/data-label-box="([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+)"/g)].map((m) => ({
+    x1: Number(m[1]),
+    y1: Number(m[2]),
+    x2: Number(m[3]),
+    y2: Number(m[4]),
+  }));
+  assert.equal(boxes.length, 6);
+  for (const b of boxes) {
+    assert.ok(b.x1 >= 68 && b.x2 <= 734 && b.y1 >= 74 && b.y2 <= 348, `Box out of plot bounds: ${JSON.stringify(b)}`);
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const overlaps = a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+      assert.equal(overlaps, false, `Label bounding boxes overlap: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+    }
+  }
+});
+
+test('buildDeterministicSummaryLines attributes incomplete tasks per arm and omits AUDIT_RETRY from Reliability & Risks', () => {
+  const armOrder = ['uncompressed', 'dsh-basic', 'arm-a', 'arm-b', 'arm-c', 'arm-d', 'arm-e'];
+  const leaderboard = armOrder
+    .filter((a) => a !== 'uncompressed')
+    .map((armName, idx) => ({
+      armName,
+      rank: idx + 1,
+      paretoOptimal: idx === 0,
+      frontierRole: idx === 0 ? '★ Frontier (Best Quality)' : '—',
+      frontierRoleZh: idx === 0 ? '★ Frontier (质量领先)' : '—',
+      pooledAttemptedRetentionPct: 90 - idx * 5,
+      pooledAttemptedAccPct: 80 - idx * 4,
+      macroRatioOfMeansPct: 92 - idx * 5,
+      weightedGeoMeanR: 5.0,
+      meanCompletionPct: armName === 'arm-a' ? 80 : armName === 'arm-b' ? 85 : 100,
+    }));
+  const anomalies = [
+    ...Array.from({ length: 19 }, (_, i) => ({ benchId: 'B03', taskId: `t${i}`, arm: 'arm-a', status: 'failed' })),
+    ...Array.from({ length: 14 }, (_, i) => ({ benchId: 'B11', taskId: `t${i}`, arm: 'arm-b', status: 'failed' })),
+  ];
+  const auditRetries = Array.from({ length: 34 }, (_, i) => ({ benchId: 'B02', taskId: `t${i}`, arm: 'arm-c', auditRejectCount: 1 }));
+
+  const zhLines = buildDeterministicSummaryLines({
+    modelDisplay: 'Mock-ZH',
+    leaderboard,
+    anomalies,
+    auditRetries,
+    armOrder,
+    noDsh: false,
+    lang: 'zh',
+  });
+  assert.match(zhLines[2], /\*\*33\*\* 条未完成\/失败（`arm-a` ×19、`arm-b` ×14；其余 5 臂 0 失败）/);
+  assert.doesNotMatch(zhLines[2], /AUDIT_RETRY/);
+
+  const enLines = buildDeterministicSummaryLines({
+    modelDisplay: 'Mock-EN',
+    leaderboard,
+    anomalies,
+    auditRetries,
+    armOrder,
+    noDsh: false,
+    lang: 'en',
+  });
+  assert.match(enLines[2], /\*\*33\*\* incomplete\/failed task\(s\) \(`arm-a` ×19, `arm-b` ×14; 0 failures across the other 5 arm\(s\)\)/);
+  assert.doesNotMatch(enLines[2], /AUDIT_RETRY/);
+
+  const zeroZh = buildDeterministicSummaryLines({
+    modelDisplay: 'Mock-ZH-Clean',
+    leaderboard,
+    anomalies: [],
+    auditRetries,
+    armOrder,
+    noDsh: false,
+    lang: 'zh',
+  });
+  assert.match(zeroZh[2], /全员 \*\*0\*\* 失败/);
+  assert.doesNotMatch(zeroZh[2], /AUDIT_RETRY/);
+
+  const zeroEn = buildDeterministicSummaryLines({
+    modelDisplay: 'Mock-EN-Clean',
+    leaderboard,
+    anomalies: [],
+    auditRetries,
+    armOrder,
+    noDsh: false,
+    lang: 'en',
+  });
+  assert.match(zeroEn[2], /\*\*0\*\* failures across all arms/);
+  assert.doesNotMatch(zeroEn[2], /AUDIT_RETRY/);
 });

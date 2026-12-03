@@ -186,7 +186,9 @@ test('report.html inline script executes cleanly in node:vm and renders all sect
     assert.match(noisyRun.elements.get('benchTableHost').innerHTML, /<table[\s>].*B01.*B02/s);
     assert.match(noisyRun.elements.get('capChartHost').innerHTML, /<svg[\s>]/);
     assert.match(noisyRun.elements.get('engChartHost').innerHTML, /<svg[\s>]/);
-    assert.match(noisyRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*0% \(1×\).*80% \(5×\)/s);
+    assert.match(noisyRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*50% \(2×\).*67% \(3×\)/s);
+    assert.match(noisyRun.elements.get('paretoChartHost').innerHTML, /uncompressed 基线 \(0% \/ 1×, 100%\)/);
+    assert.doesNotMatch(noisyRun.elements.get('paretoChartHost').innerHTML, />0% \(1×\)</);
     assert.match(noisyRun.elements.get('paretoTitleTxt').textContent, /2D 帕累托前沿/);
     assert.match(noisyRun.elements.get('engSub').textContent, /100\/\(1\+log2\(1\+max\(0,E2E/);
     assert.match(noisyHtml, /paretoScatter:/);
@@ -282,6 +284,7 @@ test('report.html renders [BASELINE_INCOMPLETE] banner and [Sub-Usable] badges c
         accuracyPct: tk.swPass * 100,
         compactionTriggered: true,
         compressionRatio: 7.0,
+        auditRejectCount: tk.id === 't1' ? 2 : 0,
         R2ToR6SteadyPct: 88,
         endToEndWallMs: 3100,
         usd: 0.01,
@@ -313,8 +316,25 @@ test('report.html renders [BASELINE_INCOMPLETE] banner and [Sub-Usable] badges c
     const execHtml = vmRun.elements.get('execSummary').innerHTML;
     assert.match(execHtml, /\[BASELINE_INCOMPLETE\]/);
     assert.match(execHtml, /B01 \(2\/3\)/);
+    assert.doesNotMatch(execHtml, /AUDIT_RETRY/);
+    assert.match(vmRun.elements.get('auditInfoHost').innerHTML, /AUDIT_RETRY/);
     assert.match(vmRun.elements.get('leaderboardCard').innerHTML, /低于可用线/);
-    assert.match(vmRun.elements.get('paretoChartHost').innerHTML, /<svg[\s>].*Token 节省比例 %/s);
+    const paretoHtml = vmRun.elements.get('paretoChartHost').innerHTML;
+    assert.match(paretoHtml, /<svg[\s>].*Token 节省比例 %/s);
+    assert.match(paretoHtml, /uncompressed 基线 \(0% \/ 1×, 100%\)/);
+    assert.doesNotMatch(paretoHtml, />0% \(1×\)</);
+    const htmlBoxes = [...paretoHtml.matchAll(/data-label-box="([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+)"/g)].map((m) => ({
+      x1: Number(m[1]),
+      y1: Number(m[2]),
+      x2: Number(m[3]),
+      y2: Number(m[4]),
+    }));
+    assert.equal(htmlBoxes.length, 2);
+    assert.equal(
+      htmlBoxes[0].x1 < htmlBoxes[1].x2 && htmlBoxes[0].x2 > htmlBoxes[1].x1 && htmlBoxes[0].y1 < htmlBoxes[1].y2 && htmlBoxes[0].y2 > htmlBoxes[1].y1,
+      false,
+      'Interactive pareto labels must not overlap',
+    );
     assert.match(vmRun.elements.get('engChartHost').innerHTML, /<svg[\s>]/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

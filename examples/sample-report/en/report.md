@@ -1,6 +1,6 @@
 # Agent Compaction Benchmark Sample Report (B01–B14)
 
-> Generated: 2026-12-02T18:17:36.938Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
+> Generated: 2026-12-03T14:04:34.410Z | Self-Check: **`[SELF-CHECK PASS]` (98 paired assertions passed)** | Profile: `b01-b14` | Reasoning Effort: `high` | Concurrency: `2` | Weighting: `task-count (default)`
 
 ## Evaluated Arms
 
@@ -46,7 +46,7 @@
 
 > - **Quality & Pareto Leader (GPT-4.1)**: `plugin-a` leads at **108.81%** Pooled Ret. (Pooled Acc=76.13%, Macro RoM=108.64%), GeoMean R=**3.27×**, Completion=**100.00%**; Pareto Frontier: `plugin-a` (Frontier (Best Quality)), `dsh-basic` (Frontier (High R)).
 > - **Head-to-Head vs `dsh-basic`**: `plugin-a` is **13W-1T-0L** by benchmark (**29W-27T-0L** by task), ΔAcc=**+26.79 pp**, ΔR=**-0.93×**, ΔCache=**+5.31 pp**, ΔComp=**+3987 ms**, Total Cost Δ=**+50.2%**.
-> - **Reliability & Risks**: **1** incomplete/failed task(s), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1), **1** completed internal `AUDIT_RETRY` info event(s).
+> - **Reliability & Risks**: **1** incomplete/failed task(s) (`dsh-basic` ×1; 0 failures across the other 3 arm(s)), **1** no-trigger drift alert(s) (`B09/plugin-b-inline`×1).
 
 ![Capability Profile (GPT-4.1)](./charts/capability-radar-gpt-4.1.svg)
 ![Engineering Trade-offs (GPT-4.1)](./charts/engineering-radar-gpt-4.1.svg)
@@ -168,7 +168,7 @@
 | 2 | `plugin-b-inline` | — | 13 | 100.00% | 57.21% | 81.78% | 82.17% | 56.52% | -12.75 pp | 2.08× | — | — | N/A (inline) | 95.9 s | +78.7% | \$3.53 | +88.7% | +14.6% |
 | 3 | `dsh-basic` | ★ Frontier (High R) | 13 | 97.62% | 49.34% | 70.52% | 70.26% | 48.33% | -20.62 pp | 4.19× | — | — | 10369 ms | 56.5 s | +10.5% | \$1.59 | -14.1% | +1.3% |
 
-> Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` alongside single-step `GeoMean R (×)` (`Cum R (×)` is a full-session reference column); `Pooled Δ pp` shares the exact aligned denominator (eliminating survivor bias). `Total USD` sums all attempted spend (incl. failed runs) while `Total Cost Δ%` pairs mutually completed tasks. `[Partial]` and `[Sub-Usable]` (< `40%`) arms are excluded from Pareto dominance.
+> Note (Default task-count weighting): Leaderboard ranking & `★ Frontier` maximize `Pooled Ret. %` (≥ `70%`, ±`1.0 pp`) alongside linear `Token Savings %` = `(1 − 1/R)×100%` (±`3.0%`, with `Cum R (×)` as a full-session reference column); `Pooled Δ pp` shares the exact aligned denominator (eliminating survivor bias). `Total USD` sums all attempted spend (incl. failed runs) while `Total Cost Δ%` pairs mutually completed tasks. `[Partial]` and `[Sub-Usable]` (< `70%`) arms are excluded from Pareto dominance.
 
 #### Official-Only Leaderboard (excluding synthetic `P0` / `B04`)
 
@@ -176,7 +176,7 @@
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 1 | `plugin-a` | ★ Frontier (Best Quality) | 12 | 100.00% | 75.43% | 109.25% | 109.59% | 73.17% | +6.39 pp | 3.27× | — | — | 14820 ms | 66.0 s | +20.5% | \$2.37 | +29.2% | +12.5% |
 | 2 | `plugin-b-inline` | — | 12 | 100.00% | 56.00% | 81.12% | 80.80% | 53.95% | -13.04 pp | 2.09× | — | — | N/A (inline) | 97.5 s | +78.1% | \$3.46 | +88.9% | +14.9% |
-| 3 | `dsh-basic` | ★ Frontier (High R) | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -21.39 pp | 4.21× | — | — | 10338 ms | 57.6 s | +10.4% | \$1.56 | -14.1% | +1.4% |
+| 3 | `dsh-basic` `[Sub-Usable]` | — [Sub-Usable] | 12 | 97.44% | 47.65% | 69.02% | 67.00% | 44.74% | -21.39 pp | 4.21× | — | — | 10338 ms | 57.6 s | +10.4% | \$1.56 | -14.1% | +1.4% |
 
 #### Floor / No-Signal Benchmarks (`uncompressed === 0%`, excluded from Pareto averages)
 

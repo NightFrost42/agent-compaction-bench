@@ -9,7 +9,7 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"
 </style>
 <rect x="0" y="0" width="760" height="516" rx="8" fill="#FFFFFF" stroke="#E2E8F0"/>
 <text x="24" y="30" font-size="16" font-weight="700">五维工程权衡雷达 — GPT-4.1</text>
-<text x="24" y="49" class="sub">速度=100/(1+log2(1+max(0,E2E Δ%))) · 压缩=(1−1/R)/80% · 参考/低于可用线(&lt;40)臂保留原色并以虚线显示</text>
+<text x="24" y="49" class="sub">速度=100/(1+log2(1+max(0,E2E Δ%))) · 压缩=(1−1/R)/80% · 参考/低于可用线(&lt;70)臂保留原色并以虚线显示</text>
 <polygon points="380.0,200.0 402.8,216.6 394.1,243.4 365.9,243.4 357.2,216.6" fill="none" stroke="#E2E8F0" stroke-width="1"/>
 <text x="384.0" y="203.0" class="tick">20</text>
 <polygon points="380.0,176.0 425.7,209.2 408.2,262.8 351.8,262.8 334.3,209.2" fill="none" stroke="#E2E8F0" stroke-width="1"/>

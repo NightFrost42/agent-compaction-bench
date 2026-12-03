@@ -258,7 +258,7 @@ test('Block 3 (Items 6, 7 & E2E): Section 3 unified allSamples denominator, pool
 });
 
 test('Weighted Stats & 2D Epsilon-Pareto: eliminates tiny-sample inversion, +0.01x Frontier noise, crash blindspot, geoMean R & total steps skew', () => {
-  // 1. 2D epsilon-dominance dead-zone (1.0% quality / 0.15x R) filters +0.01x noise & assigns Frontier roles
+  // 1. 2D epsilon-dominance dead-zone (1.0 pp quality / 3.0% Token Savings) filters minor noise & assigns Frontier roles
   const frontierRanked = computeParetoFrontier([
     { armName: 'best-q', pooledAttemptedRetentionPct: 98.0, weightedGeoMeanR: 2.50, isPartial: false },
     { armName: 'noise-01', pooledAttemptedRetentionPct: 95.0, weightedGeoMeanR: 3.10, isPartial: false },

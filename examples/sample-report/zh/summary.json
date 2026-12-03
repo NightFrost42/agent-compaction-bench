@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T18:17:36.967Z",
+  "generatedAt": "2026-12-03T14:04:34.444Z",
   "lang": "zh",
   "selfCheckAssertionsPassed": 98,
   "officialOnly": false,
@@ -410,10 +410,10 @@
         "totalStepsDeltaPct": 1.35,
         "meanStepsDeltaPct": 1.35,
         "isPartial": false,
-        "paretoOptimal": true,
-        "isSubUsable": false,
-        "frontierRole": "★ Frontier (High R)",
-        "frontierRoleZh": "★ Frontier (高压缩)",
+        "paretoOptimal": false,
+        "isSubUsable": true,
+        "frontierRole": "— [Sub-Usable]",
+        "frontierRoleZh": "— [低于可用线]",
         "rank": 3
       }
     ]
@@ -1262,7 +1262,7 @@
       "name": "LongMemEval",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.932Z",
+      "generatedAt": "2026-12-03T14:04:34.403Z",
       "samplingMeta": {
         "benchId": "B01",
         "mode": "curated",
@@ -2840,7 +2840,7 @@
       "name": "ComplexIF / Multi-IF",
       "origin": "official-adapted",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.933Z",
+      "generatedAt": "2026-12-03T14:04:34.404Z",
       "samplingMeta": {
         "benchId": "B02",
         "mode": "curated",
@@ -4400,7 +4400,7 @@
       "name": "Compact-Bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.404Z",
       "samplingMeta": {
         "benchId": "B03",
         "mode": "curated",
@@ -5614,7 +5614,7 @@
       "name": "CompactionBench (Workspace Multi-Stage)",
       "origin": "synthetic",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.404Z",
       "samplingMeta": {
         "benchId": "B04",
         "mode": "curated",
@@ -6482,7 +6482,7 @@
       "name": "Terminal-Bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.405Z",
       "samplingMeta": {
         "benchId": "B05",
         "mode": "curated",
@@ -7573,7 +7573,7 @@
       "name": "SWE-bench Verified",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.405Z",
       "samplingMeta": {
         "benchId": "B06",
         "mode": "curated",
@@ -8851,7 +8851,7 @@
       "name": "Multi-SWE-bench (Mini)",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.405Z",
       "samplingMeta": {
         "benchId": "B07",
         "mode": "curated",
@@ -10129,7 +10129,7 @@
       "name": "SWE-bench Pro",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.934Z",
+      "generatedAt": "2026-12-03T14:04:34.405Z",
       "samplingMeta": {
         "benchId": "B08",
         "mode": "curated",
@@ -11218,7 +11218,7 @@
       "name": "AppWorld",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B09",
         "mode": "curated",
@@ -12502,7 +12502,7 @@
       "name": "tau2-bench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B10",
         "mode": "curated",
@@ -13740,7 +13740,7 @@
       "name": "LoCoMo",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B11",
         "mode": "curated",
@@ -14954,7 +14954,7 @@
       "name": "Ornn8 Companion Memory",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B12",
         "mode": "curated",
@@ -16168,7 +16168,7 @@
       "name": "OpenAI MRCR",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B13",
         "mode": "curated",
@@ -17382,7 +17382,7 @@
       "name": "MemoryAgentBench",
       "origin": "official",
       "adaptationNote": null,
-      "generatedAt": "2026-12-02T18:17:36.935Z",
+      "generatedAt": "2026-12-03T14:04:34.406Z",
       "samplingMeta": {
         "benchId": "B14",
         "mode": "curated",
