@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { estimateFullMessageTokens, estimateTextTokens } from '../adapters/base.mjs';
 import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
 import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
@@ -11,7 +13,7 @@ import { generateReport } from '../lib/report.mjs';
 import { runConcurrentJobs } from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
-import { parseJudgeJson } from '../workers/_common.mjs';
+import { parseJudgeJson, resolvePythonExecutable } from '../workers/_common.mjs';
 
 function makeSseText(content, { promptTokens = 1000, completionTokens = 20, model = 'mock-1' } = {}) {
   return (
@@ -953,6 +955,169 @@ test('runConcurrentJobs dynamicPerModelMax splits active throttle across remaini
     assert.equal(peak['m-a'], 12, `Remaining model must scale up to full concurrency=12 once m-b finishes, got ${peak['m-a']}`);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+function createFakeVenvExecutables(venvDir) {
+  const pyPath = process.platform === 'win32'
+    ? path.join(venvDir, 'Scripts', 'python.exe')
+    : path.join(venvDir, 'bin', 'python');
+  fs.mkdirSync(path.dirname(pyPath), { recursive: true });
+  fs.writeFileSync(pyPath, process.platform === 'win32' ? 'fake-python' : '#!/bin/sh\n', 'utf8');
+  return pyPath;
+}
+
+test('resolvePythonExecutable skips incomplete venvs lacking requiredModule and hits next usable interpreter', () => {
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-py-probe-'));
+  const prevAppworld = process.env.APPWORLD_PYTHON;
+  const prevBench = process.env.BENCH_PYTHON;
+  delete process.env.APPWORLD_PYTHON;
+  delete process.env.BENCH_PYTHON;
+
+  try {
+    const brokenPy = createFakeVenvExecutables(path.join(tmpCache, 'appworld'));
+    const workingPy = createFakeVenvExecutables(path.join(tmpCache, 'venvs', 'appworld'));
+
+    // Backward-compatible mode without requiredModule returns the first existing venv candidate
+    const legacySelected = resolvePythonExecutable(
+      { cacheDir: tmpCache },
+      ['APPWORLD_PYTHON', 'BENCH_PYTHON'],
+      ['appworld', '.venv-appworld', '.venv'],
+    );
+    assert.equal(legacySelected, brokenPy);
+
+    // With requiredModule + probeModule, incomplete brokenPy is skipped in favor of workingPy
+    const probed = [];
+    const selected = resolvePythonExecutable(
+      { cacheDir: tmpCache },
+      ['APPWORLD_PYTHON', 'BENCH_PYTHON'],
+      ['appworld', '.venv-appworld', '.venv'],
+      {
+        requiredModule: 'appworld',
+        probeModule: (candidate, mod) => {
+          assert.equal(mod, 'appworld');
+          probed.push(candidate);
+          if (candidate === brokenPy) {
+            return { ok: false, reason: "ModuleNotFoundError: No module named 'appworld'" };
+          }
+          if (candidate === workingPy) {
+            return { ok: true };
+          }
+          return { ok: false, reason: 'unexpected candidate' };
+        },
+      },
+    );
+    assert.equal(selected, workingPy);
+    assert.deepEqual(probed, [brokenPy, workingPy]);
+
+    // Env override pointing to a broken venv is tried first, skipped on probe failure, and falls through to workingPy
+    const envBrokenPy = createFakeVenvExecutables(path.join(tmpCache, 'env-broken-venv'));
+    process.env.APPWORLD_PYTHON = envBrokenPy;
+    const probedWithEnv = [];
+    const selectedAfterEnvSkip = resolvePythonExecutable(
+      { cacheDir: tmpCache },
+      ['APPWORLD_PYTHON', 'BENCH_PYTHON'],
+      ['appworld', '.venv-appworld', '.venv'],
+      {
+        requiredModule: 'appworld',
+        probeModule: (candidate) => {
+          probedWithEnv.push(candidate);
+          if (candidate === workingPy) return { ok: true };
+          return { ok: false, reason: "ModuleNotFoundError: No module named 'appworld'" };
+        },
+      },
+    );
+    assert.equal(selectedAfterEnvSkip, workingPy);
+    assert.deepEqual(probedWithEnv, [envBrokenPy, brokenPy, workingPy]);
+  } finally {
+    if (prevAppworld === undefined) delete process.env.APPWORLD_PYTHON;
+    else process.env.APPWORLD_PYTHON = prevAppworld;
+    if (prevBench === undefined) delete process.env.BENCH_PYTHON;
+    else process.env.BENCH_PYTHON = prevBench;
+    fs.rmSync(tmpCache, { recursive: true, force: true });
+  }
+});
+
+test('resolvePythonExecutable real execFileSync probe skips broken fake venv and throws actionable error when all candidates fail', () => {
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-py-realprobe-'));
+  const prevAppworld = process.env.APPWORLD_PYTHON;
+  const prevTau2 = process.env.TAU2_PYTHON;
+  const prevBench = process.env.BENCH_PYTHON;
+  delete process.env.APPWORLD_PYTHON;
+  delete process.env.TAU2_PYTHON;
+  delete process.env.BENCH_PYTHON;
+
+  try {
+    const brokenAppworldPy = createFakeVenvExecutables(path.join(tmpCache, 'appworld'));
+
+    assert.throws(
+      () =>
+        resolvePythonExecutable(
+          { cacheDir: tmpCache },
+          ['APPWORLD_PYTHON', 'BENCH_PYTHON'],
+          ['appworld', '.venv-appworld', '.venv'],
+          { requiredModule: '__acb_missing_test_module_xyz__' },
+        ),
+      (err) => {
+        assert.match(err.message, /__acb_missing_test_module_xyz__/);
+        assert.ok(err.message.includes(brokenAppworldPy), `Expected broken venv path in error:\n${err.message}`);
+        assert.match(err.message, /APPWORLD_PYTHON/);
+        assert.match(err.message, /node cli\.mjs prepare/);
+        return true;
+      },
+    );
+
+    assert.throws(
+      () =>
+        resolvePythonExecutable(
+          { cacheDir: tmpCache },
+          ['TAU2_PYTHON', 'BENCH_PYTHON'],
+          ['tau2', '.venv-tau2', '.venv'],
+          { requiredModule: '__acb_missing_tau2_test__' },
+        ),
+      (err) => {
+        assert.match(err.message, /__acb_missing_tau2_test__/);
+        assert.match(err.message, /TAU2_PYTHON/);
+        assert.match(err.message, /node cli\.mjs prepare/);
+        return true;
+      },
+    );
+
+    let hasSystemPython = false;
+    for (const sysPy of (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'])) {
+      try {
+        execFileSync(sysPy, ['-c', 'import json'], { stdio: 'ignore', timeout: 5000, windowsHide: true });
+        hasSystemPython = true;
+        break;
+      } catch {}
+    }
+    if (hasSystemPython) {
+      const resolvedSystem = resolvePythonExecutable(
+        { cacheDir: tmpCache },
+        ['APPWORLD_PYTHON'],
+        ['appworld'],
+        { requiredModule: 'json' },
+      );
+      assert.ok(
+        resolvedSystem === 'python' || resolvedSystem === 'python3',
+        `Expected real system python fallback after skipping broken fake venv, got: ${resolvedSystem}`,
+      );
+    }
+
+    // Static check: B09 passes requiredModule: 'appworld' and B10 passes requiredModule: 'tau2'
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const b09Src = fs.readFileSync(path.join(repoRoot, 'workers', 'b09.mjs'), 'utf8');
+    const b10Src = fs.readFileSync(path.join(repoRoot, 'workers', 'b10.mjs'), 'utf8');
+    assert.match(b09Src, /resolvePythonExecutable\([\s\S]*requiredModule:\s*'appworld'/);
+    assert.match(b10Src, /resolvePythonExecutable\([\s\S]*requiredModule:\s*'tau2'/);
+  } finally {
+    if (prevAppworld === undefined) delete process.env.APPWORLD_PYTHON;
+    else process.env.APPWORLD_PYTHON = prevAppworld;
+    if (prevTau2 === undefined) delete process.env.TAU2_PYTHON;
+    else process.env.TAU2_PYTHON = prevTau2;
+    if (prevBench === undefined) delete process.env.BENCH_PYTHON;
+    else process.env.BENCH_PYTHON = prevBench;
+    fs.rmSync(tmpCache, { recursive: true, force: true });
   }
 });
 

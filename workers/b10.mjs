@@ -20,7 +20,12 @@ const { runConfig, taskId: taskKey, modelSpec, armName, armSpec, trial } = parse
 const b10Spec = parseB10TaskSpec(taskKey);
 const { isChain, domain, subTasks } = b10Spec;
 
-const pythonExe = resolvePythonExecutable(runConfig, ['TAU2_PYTHON', 'BENCH_PYTHON'], ['tau2', '.venv-tau2', '.venv']);
+const pythonExe = resolvePythonExecutable(
+  runConfig,
+  ['TAU2_PYTHON', 'BENCH_PYTHON'],
+  ['tau2', '.venv-tau2', '.venv'],
+  { requiredModule: 'tau2' },
+);
 const tau2DataDir = process.env.TAU2_DATA_DIR ?? path.join(runConfig.cacheDir, 'datasets', 'tau2-bench', 'data');
 const bridgePath = path.join(HERE, 'tau2_bridge.py');
 const bridgeRouter = createDynamicBridgeRouter();

@@ -12,7 +12,12 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B09');
 const { isChain, subTaskIds } = parseChainTaskId(taskId);
-const pythonExe = resolvePythonExecutable(runConfig, ['APPWORLD_PYTHON', 'BENCH_PYTHON'], ['appworld', '.venv-appworld', '.venv']);
+const pythonExe = resolvePythonExecutable(
+  runConfig,
+  ['APPWORLD_PYTHON', 'BENCH_PYTHON'],
+  ['appworld', '.venv-appworld', '.venv'],
+  { requiredModule: 'appworld' },
+);
 const appworldRoot = process.env.APPWORLD_ROOT ?? path.join(runConfig.cacheDir, 'datasets', 'b09_appworld');
 const bridgePath = path.join(HERE, 'appworld_bridge.py');
 const safeSlug = (v) => String(v ?? '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 48);

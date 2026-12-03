@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -201,15 +201,87 @@ export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt,
   }
 }
 
+function defaultProbePythonModule(pythonExe, requiredModule) {
+  const mod = String(requiredModule ?? '').trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(mod)) {
+    throw new Error(`Invalid requiredModule name: "${requiredModule}"`);
+  }
+  try {
+    execFileSync(pythonExe, ['-c', `import ${mod}`], {
+      env: {
+        ...process.env,
+        LITELLM_LOCAL_MODEL_COST_MAP: process.env.LITELLM_LOCAL_MODEL_COST_MAP ?? 'True',
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      timeout: 15000,
+      windowsHide: true,
+    });
+    return { ok: true };
+  } catch (err) {
+    const stderrText = Buffer.isBuffer(err?.stderr)
+      ? err.stderr.toString('utf8')
+      : String(err?.stderr ?? '');
+    const lines = stderrText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const reason = (lines.length > 0 ? lines[lines.length - 1] : String(err?.message ?? 'import failed')).slice(0, 160);
+    return { ok: false, reason };
+  }
+}
+
 /**
  * Resolve a Python interpreter executable across env overrides, cache venvs, and system PATH.
+ * When `requiredModule` is specified, candidates are probed with `import <requiredModule>` and
+ * incomplete venvs are skipped until a working interpreter is found.
  */
-export function resolvePythonExecutable(runConfig, envVars = [], subdirCandidates = []) {
-  for (const key of envVars) {
-    const v = process.env[key];
-    if (v && fs.existsSync(v)) return v;
+export function resolvePythonExecutable(
+  runConfig,
+  envVars = [],
+  subdirCandidates = [],
+  { requiredModule = null, probeModule = null } = {},
+) {
+  const roots = runConfig?.cacheDir
+    ? [runConfig.cacheDir, path.join(runConfig.cacheDir, 'venvs'), path.dirname(runConfig.cacheDir)]
+    : [];
+
+  if (!requiredModule) {
+    for (const key of envVars) {
+      const v = process.env[key];
+      if (v && fs.existsSync(v)) return v;
+    }
+    for (const r of roots) {
+      for (const sub of subdirCandidates) {
+        for (const rel of [
+          path.join(r, sub, 'Scripts', 'python.exe'),
+          path.join(r, sub, 'bin', 'python'),
+          path.join(r, sub, 'bin', 'python3'),
+        ]) {
+          if (fs.existsSync(rel)) return rel;
+        }
+      }
+    }
+    return process.platform === 'win32' ? 'python' : 'python3';
   }
-  const roots = [runConfig.cacheDir, path.join(runConfig.cacheDir, 'venvs'), path.dirname(runConfig.cacheDir)];
+
+  const candidates = [];
+  const seen = new Set();
+  const failures = [];
+  const addCandidate = (candidatePath, isFile) => {
+    const dedupKey = isFile
+      ? (process.platform === 'win32' ? path.resolve(candidatePath).toLowerCase() : path.resolve(candidatePath))
+      : candidatePath;
+    if (seen.has(dedupKey)) return;
+    seen.add(dedupKey);
+    candidates.push(candidatePath);
+  };
+
+  for (const key of envVars) {
+    const v = String(process.env[key] ?? '').trim();
+    if (!v) continue;
+    if (fs.existsSync(v)) {
+      addCandidate(v, true);
+    } else {
+      failures.push({ candidate: `${key}=${v}`, reason: 'path does not exist' });
+    }
+  }
   for (const r of roots) {
     for (const sub of subdirCandidates) {
       for (const rel of [
@@ -217,11 +289,33 @@ export function resolvePythonExecutable(runConfig, envVars = [], subdirCandidate
         path.join(r, sub, 'bin', 'python'),
         path.join(r, sub, 'bin', 'python3'),
       ]) {
-        if (fs.existsSync(rel)) return rel;
+        if (fs.existsSync(rel)) addCandidate(rel, true);
       }
     }
   }
-  return process.platform === 'win32' ? 'python' : 'python3';
+  for (const sysPy of (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'])) {
+    addCandidate(sysPy, false);
+  }
+
+  const probe = typeof probeModule === 'function' ? probeModule : defaultProbePythonModule;
+  for (const candidate of candidates) {
+    const res = probe(candidate, requiredModule);
+    const ok = res === true || Boolean(res?.ok);
+    if (ok) return candidate;
+    failures.push({
+      candidate,
+      reason: (res && typeof res === 'object' ? res.reason : null) || `failed to import ${requiredModule}`,
+    });
+  }
+
+  const envHint = envVars.length > 0 ? envVars.join(' / ') : 'APPWORLD_PYTHON / TAU2_PYTHON';
+  const benchHint = requiredModule === 'appworld' ? 'B09' : requiredModule === 'tau2' ? 'B10' : 'B09|B10';
+  const checkedSummary = failures.map((f) => `  - ${f.candidate}: ${f.reason}`).join('\n');
+  throw new Error(
+    `No Python interpreter could import required module "${requiredModule}".\n` +
+    `Checked candidates:\n${checkedSummary}\n` +
+    `Fix: set ${envHint} to a working Python executable, or run: node cli.mjs prepare --benchmarks ${benchHint}`,
+  );
 }
 
 /**
