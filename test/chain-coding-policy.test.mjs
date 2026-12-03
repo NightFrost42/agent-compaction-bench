@@ -411,17 +411,31 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
   for (const bid of ['B06', 'B07', 'B09', 'B10']) {
     const overrides = longProfile.taskOverrides[bid];
     assert.ok(Array.isArray(overrides) && overrides.length >= 1, `Missing long-100k taskOverrides for ${bid}`);
+    assert.equal(new Set(overrides).size, overrides.length, `${bid} long-100k taskOverrides must be unique`);
+    if (bid === 'B06' || bid === 'B07') {
+      assert.ok(overrides.length >= 3, `Expected >= 3 chains for ${bid} long-100k, got ${overrides.length}`);
+    }
+    if (bid === 'B10') {
+      assert.equal(overrides.length, 4, `Expected 4 chains for B10 long-100k, got ${overrides.length}`);
+    }
     for (const tid of overrides) {
       const parsed = parseChainTaskId(tid);
       assert.equal(parsed.isChain, true, `Expected chain: override for ${bid}`);
+      assert.equal(new Set(parsed.subTaskIds).size, parsed.subTaskIds.length, `Duplicate sub-tasks in ${bid} chain ${tid}`);
       assert.ok(parsed.subTaskIds.length >= 3, `Expected >= 3 tasks in ${bid} chain`);
+      if (bid === 'B06') {
+        assert.ok(parsed.subTaskIds.length >= 7, `Expected >= 7 issues in B06 long-100k chain, got ${tid}`);
+      }
+      if (bid === 'B07') {
+        assert.ok(parsed.subTaskIds.length >= 5, `Expected >= 5 issues in B07 long-100k chain, got ${tid}`);
+      }
       if (bid === 'B09') {
-        assert.equal(parsed.subTaskIds.length, 5, `Expected 5 tasks in B09 long-100k chain, got ${tid}`);
+        assert.ok(parsed.subTaskIds.length >= 5, `Expected >= 5 tasks in B09 long-100k chain, got ${tid}`);
       }
       if (bid === 'B10') {
         const spec = parseB10TaskSpec(tid);
         assert.equal(spec.isChain, true);
-        assert.ok(spec.subTasks.length >= 8, `Expected >= 8 tickets in B10 long-100k chain, got ${tid}`);
+        assert.ok(spec.subTasks.length >= 24, `Expected >= 24 tickets in B10 long-100k chain, got ${tid}`);
       }
     }
   }
@@ -430,7 +444,7 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
   const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-chain-preflight-'));
   try {
     fs.mkdirSync(path.join(tmpCache, 'datasets'), { recursive: true });
-    // Deliberately write only 2 of the 3 B06 items in chain (django-11099 missing)
+    // Deliberately write only 2 of the B06 items in chain (remaining missing)
     fs.writeFileSync(
       path.join(tmpCache, 'datasets', 'b06_swebench_verified.json'),
       JSON.stringify([
@@ -438,13 +452,21 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
         { instance_id: 'django__django-11885', repo: 'django/django' },
       ]),
     );
+    const b07SubTasks = longProfile.taskOverrides.B07.flatMap((tid) => parseChainTaskId(tid).subTaskIds);
+    const b07UniqueSubs = [...new Set(b07SubTasks)];
     fs.writeFileSync(
       path.join(tmpCache, 'datasets', 'b07_multi_swebench_mini.json'),
-      JSON.stringify([
-        { instance_id: 'BurntSushi__ripgrep-723', org: 'BurntSushi', repo: 'ripgrep', number: 723 },
-        { instance_id: 'mui__material-ui-23073', org: 'mui', repo: 'material-ui', number: 23073 },
-        { instance_id: 'cli__cli-278', org: 'cli', repo: 'cli', number: 278 },
-      ]),
+      JSON.stringify(
+        b07UniqueSubs.map((id) => {
+          const m = /^([^_]+)__(.+)-(\d+)$/.exec(id);
+          return {
+            instance_id: id,
+            org: m ? m[1] : 'org',
+            repo: m ? m[2] : 'repo',
+            number: m ? Number(m[3]) : 1,
+          };
+        }),
+      ),
     );
 
     const cfgChain = resolveBenchmarkConfig(
@@ -466,19 +488,23 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
         'swebench/sweb.eval.x86_64.django_1776_django-11885:latest',
         'mswebench/burntsushi_m_ripgrep:pr-723',
         'mswebench/mui_m_material-ui:pr-23073',
-        // deliberately omit cli-278 AND django-11099
+        // deliberately omit remaining B06 & B07 images
       ]),
     });
 
     const b06Summary = plan.benchmarks.find((b) => b.benchId === 'B06');
     const b07Summary = plan.benchmarks.find((b) => b.benchId === 'B07');
+    const b06SubTasks = longProfile.taskOverrides.B06.flatMap((tid) => parseChainTaskId(tid).subTaskIds);
+    const b06UniqueSubs = [...new Set(b06SubTasks)];
+    const mockedB06Local = 2; // django-11138 and django-11885
+    const mockedB07Local = 2; // BurntSushi__ripgrep-723 and mui__material-ui-23073
     assert.equal(b06Summary.datasetReady, false);
-    assert.equal(b06Summary.dockerImagesMissing, 1);
-    assert.equal(b06Summary.estInputTokens, 558000 * 3 * cfgChain.arms.length);
+    assert.equal(b06Summary.dockerImagesMissing, b06UniqueSubs.length - mockedB06Local);
+    assert.equal(b06Summary.estInputTokens, 558000 * b06SubTasks.length * cfgChain.arms.length);
 
     assert.equal(b07Summary.datasetReady, true);
-    assert.equal(b07Summary.dockerImagesMissing, 1);
-    assert.equal(b07Summary.estInputTokens, 441000 * 3 * cfgChain.arms.length);
+    assert.equal(b07Summary.dockerImagesMissing, b07UniqueSubs.length - mockedB07Local);
+    assert.equal(b07Summary.estInputTokens, 441000 * b07SubTasks.length * cfgChain.arms.length);
   } finally {
     fs.rmSync(tmpCache, { recursive: true, force: true });
   }

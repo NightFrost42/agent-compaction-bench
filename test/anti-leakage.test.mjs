@@ -348,6 +348,8 @@ test('buildB10UserFollowUp handles email verification prompts vs standard confir
   for (const prompt of [
     'Would you like me to proceed with modifying reservation #XYZ123?',
     'Please confirm if I should go ahead with the refund.',
+    'Since you do not remember your email address, I verified you via name and ZIP. Please reply yes to confirm exchanging #W2378156.',
+    'Account verified (email: user@example.com). Shall I proceed with the return?',
   ]) {
     const reply = buildB10UserFollowUp(prompt);
     assert.equal(reply, expectedConfirmReply);

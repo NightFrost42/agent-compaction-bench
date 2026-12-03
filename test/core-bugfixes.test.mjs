@@ -9,7 +9,7 @@ import { estimateFullMessageTokens, estimateTextTokens } from '../adapters/base.
 import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
 import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
 import { resolveBenchmarkConfig } from '../lib/config.mjs';
-import { callModelWithRetry, createOpenAiWire, StandaloneBlockAssembler } from '../lib/openai-wire.mjs';
+import { callModelWithRetry, createOpenAiPiAdapter, createOpenAiWire, StandaloneBlockAssembler } from '../lib/openai-wire.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { runConcurrentJobs } from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
@@ -1319,5 +1319,58 @@ test('callModelWithRetry composes caller signal via AbortSignal.any and downstre
   assert.match(dshPluginSrc, /startWireProxyHop[\s\S]*?timeoutMs:\s*600000/);
   assert.match(dshPluginSrc, /summaryTimeoutMs:\s*300000/);
   assert.match(sessionRunnerSrc, /compactIfNeeded\(adapterCtx,\s*trigger,\s*AbortSignal\.timeout\(600000\)\)/);
+});
+
+test('createOpenAiPiAdapter normalizes legacy toolResult messages to DSH role=tool with toolCallId', async () => {
+  let seenMessages = null;
+  const mockHost = {
+    pi: {
+      Config: (c) => c,
+      apply(ctx) {
+        ctx.llm.registerAdapter('bench', {
+          async *stream(opts) {
+            seenMessages = opts.messages;
+            yield { type: 'text-delta', index: 0, text: 'verified' };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        });
+      },
+    },
+  };
+  const piWrap = createOpenAiPiAdapter(
+    mockHost,
+    'http://127.0.0.1:1/v1',
+    { id: 'mock-gpt', model: 'mock-gpt', contextWindow: 100000, maxTokens: 4096, reasoningEffort: 'none' },
+    { apiKey: 'test-key', redact: (s) => s },
+  );
+
+  try {
+    const legacyMessages = [
+      { id: 's1', role: 'system', content: [{ type: 'text', text: 'sys' }], source: { kind: 'system-prompt' } },
+      { id: 'u1', role: 'user', content: [{ type: 'text', text: 'find user' }], source: { kind: 'user' } },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: 'call_1', name: 'find_user_id_by_name_zip', arguments: '{}' }],
+        source: { kind: 'model', provider: 'bench', model: 'mock-gpt' },
+      },
+      {
+        id: 't1',
+        role: 'toolResult',
+        content: [{ type: 'text', text: 'yusuf_rossi_9620' }],
+        isError: false,
+        source: { kind: 'tool-result', callId: 'call_1', toolName: 'find_user_id_by_name_zip' },
+      },
+    ];
+    for await (const _ of piWrap.adapter.stream({ model: 'mock-gpt', messages: legacyMessages })) {}
+    assert.ok(Array.isArray(seenMessages) && seenMessages.length === 4);
+    assert.equal(seenMessages[3].role, 'tool');
+    assert.equal(seenMessages[3].toolCallId, 'call_1');
+    assert.equal(seenMessages[3].source.kind, 'tool');
+    assert.equal(seenMessages[3].source.callId, 'call_1');
+    assert.equal(seenMessages[3].source.toolName, 'find_user_id_by_name_zip');
+  } finally {
+    piWrap.dispose();
+  }
 });
 

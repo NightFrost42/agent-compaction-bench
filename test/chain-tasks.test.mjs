@@ -7,8 +7,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { estimateTextTokens } from '../adapters/base.mjs';
+import { B04_SESSIONS } from '../lib/b04-fixtures.mjs';
 import { loadCuratedManifest } from '../lib/config.mjs';
-import { parseChainTaskId } from '../lib/dataset-utils.mjs';
+import { parseB10TaskSpec, parseChainTaskId } from '../lib/dataset-utils.mjs';
 import { selectTaskIds } from '../lib/sampling.mjs';
 import { appendSyntheticTurn } from '../lib/session-runner.mjs';
 import { StandaloneSession } from '../lib/standalone-session.mjs';
@@ -99,15 +101,36 @@ test('selectTaskIds resolves chain: taskOverrides for long-100k while preserving
     const curatedPool = manifest.benchmarks[bid].curatedTaskIds;
     const overrides = longProfile.taskOverrides[bid];
     assert.ok(Array.isArray(overrides) && overrides.length >= 2, `Expected chain overrides for ${bid}`);
+    assert.equal(new Set(overrides).size, overrides.length, `${bid} long-100k taskOverrides must be unique`);
+
+    const subPool = new Set(curatedPool);
     for (const id of overrides) {
       const parsed = parseChainTaskId(id);
       assert.equal(parsed.isChain, true, `Expected ${bid} long-100k task "${id}" to use chain:`);
-      for (const sub of parsed.subTaskIds) {
-        assert.ok(curatedPool.includes(sub), `${bid} sub-task "${sub}" must exist in curatedTaskIds`);
+      assert.equal(new Set(parsed.subTaskIds).size, parsed.subTaskIds.length, `${bid} chain "${id}" has duplicate sub-tasks`);
+      if (bid === 'B02' || bid === 'B03') {
+        for (const sub of parsed.subTaskIds) {
+          assert.ok(curatedPool.includes(sub), `${bid} sub-task "${sub}" must exist in curatedTaskIds`);
+        }
+      } else {
+        for (const sub of parsed.subTaskIds) subPool.add(sub);
+      }
+      if (bid === 'B11') {
+        const convPrefixes = parsed.subTaskIds.map((sub) => String(sub).split(':')[0]);
+        assert.ok(convPrefixes.length >= 4, `${bid} chain "${id}" must combine >= 4 sessions`);
+        assert.equal(new Set(convPrefixes).size, convPrefixes.length, `${bid} chain "${id}" must use distinct conversations`);
+      } else if (bid === 'B12') {
+        const personas = parsed.subTaskIds.map((sub) => String(sub).split('-')[0]);
+        assert.ok(personas.length >= 3, `${bid} chain "${id}" must combine >= 3 companion cases`);
+        assert.equal(new Set(personas).size, personas.length, `${bid} chain "${id}" must use distinct personas`);
+      } else if (bid === 'B14') {
+        const ctxKeys = parsed.subTaskIds.map((sub) => String(sub).split(':').slice(0, 2).join(':'));
+        assert.ok(ctxKeys.length >= 3, `${bid} chain "${id}" must combine >= 3 questions`);
+        assert.equal(new Set(ctxKeys).size, ctxKeys.length, `${bid} chain "${id}" must use distinct context shards`);
       }
     }
 
-    const longSel = selectTaskIds({ benchId: bid, poolIds: curatedPool, manifest, profile: 'long-100k' });
+    const longSel = selectTaskIds({ benchId: bid, poolIds: [...subPool], manifest, profile: 'long-100k' });
     assert.deepEqual(longSel.taskIds, overrides);
 
     const coreSel = selectTaskIds({ benchId: bid, poolIds: curatedPool, manifest, profile: 'core' });
@@ -600,4 +623,133 @@ test('appendSyntheticTurn deduplicates duplicate callId per session while keepin
   const s2Res = s2Msgs.find((m) => m.role === 'toolResult');
   assert.equal(s2Call.content[0].id, 'Grep:0');
   assert.equal(s2Res.source.callId, 'Grep:0');
+});
+
+test('long-100k taskOverrides have zero duplicate IDs, satisfy upgraded chain lengths, and exceed 80K trigger volume against local datasets', () => {
+  const manifest = loadCuratedManifest();
+  const longProfile = manifest.profiles['long-100k'];
+  const minArity = {
+    B02: 4,
+    B03: 2,
+    B06: 3,
+    B07: 3,
+    B09: 5,
+    B10: 9,
+    B11: 4,
+    B12: 3,
+    B14: 3,
+  };
+
+  for (const bid of longProfile.benchmarks) {
+    const overrides = longProfile.taskOverrides[bid];
+    assert.ok(Array.isArray(overrides) && overrides.length >= 1, `Missing long-100k overrides for ${bid}`);
+    assert.equal(new Set(overrides).size, overrides.length, `Duplicate override entries in long-100k ${bid}`);
+    for (const id of overrides) {
+      const parsed = parseChainTaskId(id);
+      if (bid === 'B01' || bid === 'B04' || bid === 'B13') {
+        assert.equal(parsed.isChain, false, `${bid} should stay single-task`);
+      } else {
+        assert.equal(parsed.isChain, true, `${bid} entry "${id}" must use chain:`);
+        assert.equal(new Set(parsed.subTaskIds).size, parsed.subTaskIds.length, `Duplicate sub-tasks inside ${bid} "${id}"`);
+        if (minArity[bid]) {
+          assert.ok(parsed.subTaskIds.length >= minArity[bid], `${bid} "${id}" must have >= ${minArity[bid]} sub-tasks`);
+        }
+        if (bid === 'B10') {
+          const spec = parseB10TaskSpec(id);
+          assert.ok(spec.subTasks.length >= 9, `${bid} "${id}" must have >= 9 tickets`);
+        }
+      }
+    }
+  }
+
+  // Newly appended tail chains use upgraded lengths to reliably trigger Stage-2 / multi-cycle compaction at 80K
+  for (const id of longProfile.taskOverrides.B06.slice(1)) {
+    assert.ok(parseChainTaskId(id).subTaskIds.length >= 5, `Expanded B06 chain "${id}" must have >= 5 issues`);
+  }
+  for (const id of longProfile.taskOverrides.B09.slice(1)) {
+    assert.ok(parseChainTaskId(id).subTaskIds.length >= 7, `Expanded B09 chain "${id}" must have >= 7 tasks`);
+  }
+  for (const id of longProfile.taskOverrides.B10.slice(2)) {
+    assert.ok(parseB10TaskSpec(id).subTasks.length >= 18, `Expanded B10 chain "${id}" must have >= 18 tickets`);
+  }
+  for (const id of longProfile.taskOverrides.B11.slice(3)) {
+    assert.ok(parseChainTaskId(id).subTaskIds.length >= 7, `Expanded B11 chain "${id}" must have >= 7 sessions`);
+  }
+  for (const id of longProfile.taskOverrides.B12.slice(3)) {
+    const subs = parseChainTaskId(id).subTaskIds;
+    assert.ok(subs.length >= 5, `Expanded B12 chain "${id}" must have >= 5 /d45 cases`);
+    assert.ok(subs.every((s) => s.endsWith('/d45')), `Expanded B12 chain "${id}" sub-tasks should all be /d45`);
+  }
+
+  for (const id of longProfile.taskOverrides.B04) {
+    assert.ok(B04_SESSIONS[id], `B04 fixture "${id}" must exist in B04_SESSIONS`);
+  }
+
+  const datasetsDir = path.join(REPO_ROOT, '.cache', 'datasets');
+  const datasetChecks = [
+    { bid: 'B01', file: 'b01_longmemeval.json', idField: 'question_id' },
+    { bid: 'B02', file: 'b02_complexif.json', idField: 'main_id' },
+    { bid: 'B03', file: 'b03_compact_bench.json', idField: 'sample_id' },
+    { bid: 'B06', file: 'b06_swebench_verified.json', idField: 'instance_id' },
+    { bid: 'B07', file: 'b07_multi_swebench_mini.json', idField: 'instance_id' },
+    { bid: 'B11', file: 'b11_locomo.json', idField: 'id' },
+    { bid: 'B12', file: 'b12_ornn8_rp.json', idField: 'id' },
+    { bid: 'B13', file: 'b13_mrcr.json', idField: 'id' },
+    { bid: 'B14', file: 'b14_memory_agent_bench.json', idField: 'id' },
+  ];
+  for (const { bid, file, idField } of datasetChecks) {
+    const dsPath = path.join(datasetsDir, file);
+    if (!fs.existsSync(dsPath)) continue;
+    const raw = JSON.parse(fs.readFileSync(dsPath, 'utf8'));
+    const items = Array.isArray(raw) ? raw : raw.items ?? [];
+    const pool = new Set(items.map((x) => String(x[idField] ?? x.id)));
+    for (const id of longProfile.taskOverrides[bid]) {
+      const parsed = parseChainTaskId(id);
+      for (const sub of parsed.subTaskIds) {
+        assert.ok(pool.has(String(sub)), `${bid} long-100k sub-task "${sub}" missing from ${file}`);
+      }
+    }
+
+    // Verify estimated pre-compaction context volume exceeds 80K trigger threshold on local datasets
+    if (bid === 'B03') {
+      const byId = new Map(items.map((x) => [String(x.sample_id), x]));
+      for (const id of longProfile.taskOverrides.B03) {
+        const tok = parseChainTaskId(id).subTaskIds.reduce((s, sub) => s + estimateTextTokens(JSON.stringify(byId.get(sub)?.H ?? [])), 0);
+        assert.ok(tok >= 140000, `B03 "${id}" expected >= 140K est tokens, got ${tok}`);
+      }
+    } else if (bid === 'B11') {
+      const convs = raw.conversations ?? {};
+      for (let i = 0; i < longProfile.taskOverrides.B11.length; i++) {
+        const id = longProfile.taskOverrides.B11[i];
+        const convKeys = [...new Set(parseChainTaskId(id).subTaskIds.map((sub) => String(sub).split(':')[0]))];
+        const tok = convKeys.reduce((s, ck) => s + estimateTextTokens(JSON.stringify(convs[ck] ?? {})), 0);
+        const minTok = i >= 3 ? 200000 : 120000;
+        assert.ok(tok >= minTok, `B11 "${id}" expected >= ${minTok} est tokens, got ${tok}`);
+      }
+    } else if (bid === 'B12') {
+      const byId = new Map(items.map((x) => [String(x.id), x]));
+      const hists = raw.histories ?? {};
+      for (let i = 0; i < longProfile.taskOverrides.B12.length; i++) {
+        const id = longProfile.taskOverrides.B12[i];
+        let tok = 0;
+        for (const sub of parseChainTaskId(id).subTaskIds) {
+          const it = byId.get(sub);
+          const rows = (hists[it.persona] ?? []).filter((r) => (r['轮次'] ?? 0) <= (it.historyEndTurn ?? 99999));
+          for (const r of rows) {
+            tok += estimateTextTokens(String(r['用户消息'] ?? '')) + estimateTextTokens(String(r['助手回复'] ?? ''));
+          }
+        }
+        const minTok = i >= 3 ? 180000 : 100000;
+        assert.ok(tok >= minTok, `B12 "${id}" expected >= ${minTok} est tokens, got ${tok}`);
+      }
+    } else if (bid === 'B14') {
+      const byId = new Map(items.map((x) => [String(x.id), x]));
+      const ctxs = raw.contexts ?? {};
+      for (const id of longProfile.taskOverrides.B14) {
+        const ctxKeys = [...new Set(parseChainTaskId(id).subTaskIds.map((sub) => String(byId.get(sub)?.contextKey)))];
+        const tok = ctxKeys.reduce((s, ck) => s + estimateTextTokens(String(ctxs[ck]?.context ?? '')), 0);
+        assert.ok(tok >= 140000, `B14 "${id}" expected >= 140K est tokens, got ${tok}`);
+      }
+    }
+  }
 });

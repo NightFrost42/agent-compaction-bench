@@ -20,7 +20,7 @@ function groupIntoAtomicTurns(messages) {
     if (hasToolCalls) {
       const grp = [m];
       let j = i + 1;
-      while (j < messages.length && messages[j]?.role === 'toolResult') {
+      while (j < messages.length && (messages[j]?.role === 'toolResult' || messages[j]?.role === 'tool')) {
         grp.push(messages[j]);
         j += 1;
       }
@@ -52,7 +52,7 @@ function renderMessageForTranscript(m) {
     }
   }
   const body = pieces.join('\n').trim();
-  const toolTag = m?.role === 'toolResult' && m?.source?.toolName ? ` (${m.source.toolName})` : '';
+  const toolTag = (m?.role === 'toolResult' || m?.role === 'tool') && m?.source?.toolName ? ` (${m.source.toolName})` : '';
   return `[${role}${toolTag}]: ${body.slice(0, 6000)}`;
 }
 
