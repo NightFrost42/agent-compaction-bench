@@ -4,6 +4,9 @@ import re
 import sys
 from pathlib import Path
 
+# Prevent LiteLLM from attempting remote GitHub cost-map fetches inside isolated/offline sandboxes
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 DOMAIN_SIMULATED_TIME_FALLBACKS = {
     "airline": "2024-05-15 15:00:00 EST",
 }

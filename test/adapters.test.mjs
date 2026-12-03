@@ -760,3 +760,95 @@ test('dsh-plugin wireProxy launches external proxy, bypasses before-probe, compr
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('dsh-basic passes explicit positive maxTokens when effectiveHeadroomTokens === 0 under long-100k', async () => {
+  let capturedBasicConfig = null;
+  class MockContext {
+    constructor() {
+      this._services = new Map();
+      this._pending = [];
+    }
+    provide(name, val) {
+      this._services.set(name, val);
+    }
+    get(name) {
+      return this._services.get(name);
+    }
+    plugin(target, config) {
+      if (target && typeof target === 'object' && typeof target.apply === 'function') {
+        const p = Promise.resolve(target.apply(this));
+        this._pending.push(p);
+        return {
+          await: async () => {
+            await Promise.all(this._pending);
+          },
+        };
+      }
+      if (typeof target === 'function') {
+        target(this, config);
+      }
+      return { await: async () => {} };
+    }
+    async stop() {}
+  }
+
+  function MockToolResultPruner() {}
+  function MockBasicCompactionEngine(c, config) {
+    capturedBasicConfig = config;
+    const headroomTokens = config.headroomTokens ?? 65536;
+    const maxTokens = config.maxTokens ?? headroomTokens;
+    assert.ok(
+      Number.isInteger(maxTokens) && maxTokens > 0,
+      `BasicCompactionConfig.maxTokens (explicit or from headroomTokens) must be positive integer, got ${maxTokens}`,
+    );
+    c.provide('compaction', {
+      config,
+      async compactIfNeeded() {
+        return null;
+      },
+    });
+  }
+
+  const adapterDefault = createCompactionAdapter({ id: 'dsh-basic', adapter: 'dsh-basic' });
+  const mountedDefault = await adapterDefault.mount({
+    host: {
+      Context: MockContext,
+      ToolResultPruner: MockToolResultPruner,
+      BasicCompactionEngine: MockBasicCompactionEngine,
+    },
+    modelSpec: { contextWindow: 922000 },
+    effectiveWindow: 100000,
+    maxTokens: 20000,
+    thresholdRatio: 0.80,
+    retainRatio: 0.10,
+    llmCtxObj: {},
+  });
+  assert.equal(capturedBasicConfig.headroomTokens, 0);
+  assert.equal(capturedBasicConfig.maxTokens, 20000);
+  assert.equal(mountedDefault.contextWindow, 100000);
+  assert.equal(mountedDefault.thresholdTokens, 80000);
+  assert.equal(mountedDefault.retainTokens, 8000);
+  await adapterDefault.dispose();
+
+  const adapterOverride = createCompactionAdapter({
+    id: 'dsh-basic',
+    adapter: 'dsh-basic',
+    config: { maxTokens: 8192 },
+  });
+  await adapterOverride.mount({
+    host: {
+      Context: MockContext,
+      ToolResultPruner: MockToolResultPruner,
+      BasicCompactionEngine: MockBasicCompactionEngine,
+    },
+    modelSpec: { contextWindow: 1048576 },
+    effectiveWindow: 100000,
+    maxTokens: 20000,
+    thresholdRatio: 0.80,
+    retainRatio: 0.10,
+    llmCtxObj: {},
+  });
+  assert.equal(capturedBasicConfig.headroomTokens, 0);
+  assert.equal(capturedBasicConfig.maxTokens, 8192);
+  await adapterOverride.dispose();
+});

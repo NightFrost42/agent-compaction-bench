@@ -415,9 +415,13 @@ test('long-100k covers all 6 dimensions and buildPreflightPlan expands chain Doc
       const parsed = parseChainTaskId(tid);
       assert.equal(parsed.isChain, true, `Expected chain: override for ${bid}`);
       assert.ok(parsed.subTaskIds.length >= 3, `Expected >= 3 tasks in ${bid} chain`);
+      if (bid === 'B09') {
+        assert.equal(parsed.subTaskIds.length, 5, `Expected 5 tasks in B09 long-100k chain, got ${tid}`);
+      }
       if (bid === 'B10') {
         const spec = parseB10TaskSpec(tid);
         assert.equal(spec.isChain, true);
+        assert.ok(spec.subTasks.length >= 8, `Expected >= 8 tickets in B10 long-100k chain, got ${tid}`);
       }
     }
   }

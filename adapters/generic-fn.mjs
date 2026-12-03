@@ -121,6 +121,12 @@ export class GenericFnAdapter extends CompactionAdapter {
           signal: reqSignal = signal,
         } = {}) => {
           const info = await ctx.llmCtxObj.resolveModelInfo();
+          const requestedMax = reqMaxTokens ?? info?.defaultMaxTokens ?? 1024;
+          const modelMaxLimit = Number(ctx.modelSpec?.maxTokens);
+          const effectiveMaxTokens =
+            Number.isFinite(modelMaxLimit) && modelMaxLimit > 0
+              ? Math.min(requestedMax, Math.floor(modelMaxLimit))
+              : requestedMax;
           let text = '';
           let usage = null;
           let finishReason = null;
@@ -128,7 +134,7 @@ export class GenericFnAdapter extends CompactionAdapter {
             provider: 'bench',
             model: ctx.modelSpec?.model,
             messages: reqMsgs,
-            maxTokens: reqMaxTokens ?? info?.defaultMaxTokens ?? 1024,
+            maxTokens: effectiveMaxTokens,
             temperature,
             ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
             purpose: 'compaction',

@@ -53,11 +53,11 @@
           "chain:BurntSushi__ripgrep-723+mui__material-ui-23073+cli__cli-278"
         ],
         "B09": [
-          "chain:50e1ac9_1+383cbac_1+530b157_1+50e1ac9_2"
+          "chain:50e1ac9_1+383cbac_1+530b157_1+50e1ac9_2+383cbac_2"
         ],
         "B10": [
-          "chain:airline:1+airline:2+airline:7+airline:8",
-          "chain:retail:0+retail:1+retail:2+retail:3"
+          "chain:airline:1+airline:2+airline:7+airline:8+airline:12+airline:14+airline:17+airline:21+airline:22",
+          "chain:retail:0+retail:1+retail:2+retail:3+retail:4+retail:5+retail:6+retail:11+retail:15"
         ],
         "B11": [
           "chain:conv-26:q0+conv-41:q0+conv-42:q2+conv-43:q6",

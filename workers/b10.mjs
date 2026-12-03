@@ -27,7 +27,10 @@ const bridgeRouter = createDynamicBridgeRouter();
 
 function startTau2SubBridge(subDomain, subRawId) {
   const b = startJsonBridge(pythonExe, bridgePath, [subDomain, subRawId], {
-    env: { TAU2_DATA_DIR: tau2DataDir },
+    env: {
+      TAU2_DATA_DIR: tau2DataDir,
+      LITELLM_LOCAL_MODEL_COST_MAP: process.env.LITELLM_LOCAL_MODEL_COST_MAP ?? 'True',
+    },
     label: 'tau2_bridge',
   });
   bridgeRouter.setBridge(b);

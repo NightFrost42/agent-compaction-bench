@@ -126,6 +126,18 @@ test('selectTaskIds resolves chain: taskOverrides for long-100k while preserving
     /not found in B02 dataset pool/,
   );
 
+  // 1) Single-task mode (!isChain) preserves padCount=7, padLines=44, ackLines=14; chain mode thickens to >100K tokens
+  const b02Src = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'b02.mjs'), 'utf8');
+  assert.match(b02Src, /isChain \? \{ padCount: 8, padLines: 52, ackLines: 16 \} : undefined/);
+  assert.match(b02Src, /padCount:\s*Math\.max\(curRest\.length,\s*5\),\s*\n\s*padLines:\s*42,\s*\n\s*ackLines:\s*14/);
+
+  // 2) Verify B02 synthetic chain replay calls maybeCompactDuringReplay enough rounds to exceed 100K tokens across 4 sub-tasks
+  const samplePadLine =
+    '[Review Log #1-R4-1] Stage-1 pipeline check: verify UTF-8 text boundaries, field encoding, punctuation normalization, and section ordering. Archive snapshot archived at archive/ref-1-r4-1.txt; keep historical examples separate from active execution specs.\n';
+  const sub0Rounds = 8 * (samplePadLine.repeat(52).length + samplePadLine.repeat(16).length) + (samplePadLine.repeat(20).length + samplePadLine.repeat(8).length);
+  const tailRounds = 3 * 5 * (samplePadLine.repeat(42).length + samplePadLine.repeat(14).length);
+  assert.ok((sub0Rounds + tailRounds) * 0.3 > 100000, 'Expected 4-subtask B02 chain padding alone to exceed 100K tokens');
+
   // Accepts custom chain: when all components are present
   const customChain = selectTaskIds({
     benchId: 'B02',

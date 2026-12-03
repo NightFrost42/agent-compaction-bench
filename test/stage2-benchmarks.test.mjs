@@ -227,3 +227,103 @@ test('Stage-2 manifest presets (core, roleplay, b01-b14, full), B01 16 tasks, pr
     fs.rmSync(tmpCache, { recursive: true, force: true });
   }
 });
+
+test('naive-summary bounds maxTokens <= 16384 and modelSpec.maxTokens at 100K scale while GenericFnAdapter clamps excess maxTokens', async () => {
+  // 1) droppedTokens >= 72,000 (~75K): naive-summary must cap apiMaxTokens & retry maxTokens to <= min(16384, modelSpec.maxTokens)
+  //    AND expand buildTranscriptText beyond 120,000 chars adaptively.
+  const hugeMsgs = [
+    { role: 'system', content: [{ type: 'text', text: 'System rules.' }] },
+  ];
+  // ~70 turns x ~5,000 chars (~1,400 tokens each) => ~90K+ tokens dropped after retaining 8K
+  const bigChunk = 'alpha beta gamma delta epsilon '.repeat(145);
+  for (let i = 1; i <= 70; i++) {
+    hugeMsgs.push({ role: 'user', content: [{ type: 'text', text: `Turn ${i}: ${bigChunk}` }] });
+    hugeMsgs.push({ role: 'assistant', content: [{ type: 'text', text: `Reply ${i}.` }] });
+  }
+
+  const seenReqs = [];
+  const out = await naiveSummaryCompact({
+    messages: hugeMsgs,
+    retainTokens: 8000,
+    estimateTokens: estimateFullMessageTokens,
+    modelSpec: { id: 'gpt-big', model: 'mock-gpt', maxTokens: 32768 },
+    callModel: async (req) => {
+      seenReqs.push(req);
+      if (seenReqs.length === 1) return { text: '', finishReason: 'length' };
+      return { text: 'Compressed 100K summary.', finishReason: 'stop' };
+    },
+  });
+
+  assert.equal(out.compacted, true);
+  assert.ok(out.droppedTokens >= 72000, `Expected droppedTokens >= 72000, got ${out.droppedTokens}`);
+  assert.equal(seenReqs.length, 2);
+  assert.ok(seenReqs[0].maxTokens <= 16384 && seenReqs[0].maxTokens <= 32768, `Initial maxTokens=${seenReqs[0].maxTokens}`);
+  assert.ok(seenReqs[1].maxTokens <= 16384 && seenReqs[1].maxTokens <= 32768, `Retry maxTokens=${seenReqs[1].maxTokens}`);
+  assert.ok(out.summaryMaxTokens <= 16384);
+  const promptText = String(seenReqs[0].messages?.[1]?.content?.[0]?.text ?? '');
+  assert.ok(promptText.length > 130000, `Expected adaptive transcript > 130000 chars, got ${promptText.length}`);
+
+  // Small modelSpec.maxTokens=2048 clamps both initial and retry calls strictly <= 2048
+  const smallReqs = [];
+  await naiveSummaryCompact({
+    messages: hugeMsgs,
+    retainTokens: 8000,
+    estimateTokens: estimateFullMessageTokens,
+    modelSpec: { id: 'small-m', model: 'mock-small', maxTokens: 2048 },
+    callModel: async (req) => {
+      smallReqs.push(req);
+      if (smallReqs.length === 1) return { text: '', finishReason: 'length' };
+      return { text: 'Short summary.', finishReason: 'stop' };
+    },
+  });
+  assert.equal(smallReqs[0].maxTokens, 2048);
+  assert.equal(smallReqs[1].maxTokens, 2048);
+
+  // 2) GenericFnAdapter.callModel clamps any excessive requested maxTokens (e.g. 86400) to ctx.modelSpec.maxTokens (32768)
+  const tmpPluginDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-gen-clamp-'));
+  try {
+    const compPath = path.join(tmpPluginDir, 'oversized-comp.mjs');
+    fs.writeFileSync(
+      compPath,
+      `export async function compact({ messages, callModel }) {
+        await callModel({ messages, maxTokens: 86400 });
+        return { messages: messages.slice(0, 1), compacted: true };
+      }`,
+      'utf8',
+    );
+    const adapter = new GenericFnAdapter({ id: 'oversized-comp', adapter: 'generic-fn', entry: compPath, config: { callBelowThreshold: true } });
+    const host = createStandaloneHost();
+    const session = host.Session.create('clamp-test');
+    session.append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'Sys' }] } }, { surfaceOp: 'append' });
+    session.append('user/message', { role: 'user', content: [{ type: 'text', text: 'Hello world' }] }, { surfaceOp: 'append' });
+    await adapter.mount({
+      session,
+      modelSpec: { id: 'm1', model: 'mock', contextWindow: 100000, maxTokens: 32768 },
+      effectiveWindow: 100000,
+      maxTokens: 20000,
+      thresholdRatio: 0.80,
+      retainRatio: 0.10,
+    });
+    let streamedMaxTokens = null;
+    await adapter.compactIfNeeded(
+      {
+        session,
+        modelSpec: { id: 'm1', model: 'mock', maxTokens: 32768 },
+        surfaceMessages: () => session.surface.nodes.map((s) => session.deriveEventMessage(session.eventAt(s))),
+        llmCtxObj: {
+          async resolveModelInfo() { return { defaultMaxTokens: 16384 }; },
+          async *stream(opts) {
+            streamedMaxTokens = opts.maxTokens;
+            yield { type: 'text-delta', index: 0, text: 'ok' };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          },
+        },
+      },
+      'pressure',
+    );
+    assert.equal(streamedMaxTokens, 32768);
+    await adapter.dispose();
+  } finally {
+    fs.rmSync(tmpPluginDir, { recursive: true, force: true });
+  }
+});

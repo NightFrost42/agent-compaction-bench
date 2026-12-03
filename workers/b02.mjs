@@ -150,7 +150,11 @@ const rec = await runIsolatedArm({
       }
     };
 
-    await appendExtraRounds(firstItem, firstRestKeys.slice(1));
+    await appendExtraRounds(
+      firstItem,
+      firstRestKeys.slice(1),
+      isChain ? { padCount: 8, padLines: 52, ackLines: 16 } : undefined,
+    );
 
     await runTurn({
       turnNum: turnNum++,
@@ -198,9 +202,9 @@ const rec = await runIsolatedArm({
 
       const curRest = curKeys.slice(3);
       await appendExtraRounds(subItem, curRest, {
-        padCount: Math.max(curRest.length, 4),
-        padLines: 28,
-        ackLines: 8,
+        padCount: Math.max(curRest.length, 5),
+        padLines: 42,
+        ackLines: 14,
       });
 
       const subR1 = await runTurn({

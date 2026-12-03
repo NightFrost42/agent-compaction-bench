@@ -20,7 +20,7 @@ const rec = await runIsolatedArm({
     'You are a senior software engineer working through a continuous multi-stage codebase audit. ' +
     'Retain exact configuration constants, bounds, and error codes across all compaction cycles, ' +
     'and always reply strictly in valid JSON when requested.',
-  episodeFn: async ({ session, runTurn, beforeProbe, wire }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, beforeProbe, wire }) => {
     let turnNum = 1;
     let totalPassed = 0;
     let totalChecks = 0;
@@ -30,8 +30,9 @@ const rec = await runIsolatedArm({
       const st = spec.stages[sIdx];
       const codeSnippets = st.sourceText;
 
+      const sliceTurn = turnNum++;
       appendSyntheticTurn(session, {
-        turn: turnNum++,
+        turn: sliceTurn,
         userText: `${st.goal}\nInspect the source slice via read_repo_slice and note all configuration constants.`,
         toolCalls: [
           {
@@ -43,6 +44,7 @@ const rec = await runIsolatedArm({
         assistantText: `Completed source inspection of ${st.files.join(', ')} for Stage ${st.stage} and noted the module parameters.`,
         modelSpec,
       });
+      await maybeCompactDuringReplay?.({ turnNum: sliceTurn });
 
       // Insert 14 strictly unrelated neutral diagnostic turns (> 24,000 tokens, each < 7,600 chars)
       // after reading sourceText so the stage constants move out of retainTokens into compaction territory.
@@ -52,8 +54,9 @@ const rec = await runIsolatedArm({
         )
           .join('\n')
           .slice(0, 7200);
+        const curTurn = turnNum++;
         appendSyntheticTurn(session, {
-          turn: turnNum++,
+          turn: curTurn,
           userText: `Record Stage ${st.stage} runtime diagnostic batch #${d} metrics.`,
           toolCalls: [
             {
@@ -65,6 +68,7 @@ const rec = await runIsolatedArm({
           assistantText: `Recorded Stage ${st.stage} runtime telemetry batch #${d}; worker pool metrics remain nominal.`,
           modelSpec,
         });
+        await maybeCompactDuringReplay?.({ turnNum: curTurn });
       }
 
       await beforeProbe?.();

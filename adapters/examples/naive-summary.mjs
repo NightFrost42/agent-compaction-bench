@@ -73,6 +73,7 @@ export async function compact({
   signal,
   estimateTokens = estimateFullMessageTokens,
   callModel = null,
+  modelSpec = null,
   config = {},
 } = {}) {
   const leadingSystem = [];
@@ -112,10 +113,28 @@ export async function compact({
   const droppedTokens = dropped.reduce((acc, m) => acc + msgTok(m), 0);
   const targetRatio = Number(config.targetRatio) > 1 ? Number(config.targetRatio) : 5;
   const targetSummaryTokens = Math.max(256, Math.round(droppedTokens / targetRatio));
-  const apiMaxTokens = Math.max(4096, targetSummaryTokens * 3);
+  const cfgMax = Number(config.maxTokens);
+  const modelMax = Number(modelSpec?.maxTokens);
+  const maxCap = Math.max(
+    1,
+    Math.floor(
+      Math.min(
+        Number.isFinite(cfgMax) && cfgMax > 0 ? cfgMax : Infinity,
+        Number.isFinite(modelMax) && modelMax > 0 ? modelMax : Infinity,
+        16384,
+      ),
+    ),
+  );
+  const minFloor = Math.min(4096, maxCap);
+  const apiMaxTokens = Math.min(maxCap, Math.max(minFloor, targetSummaryTokens * 3));
   const reasoningEffort = config.reasoningEffort ?? 'low';
 
-  const transcript = buildTranscriptText(dropped);
+  const cfgTranscriptChars = Number(config.maxTranscriptChars);
+  const maxTranscriptChars =
+    Number.isFinite(cfgTranscriptChars) && cfgTranscriptChars > 0
+      ? Math.floor(cfgTranscriptChars)
+      : Math.min(360000, Math.max(120000, Math.round(droppedTokens * 4.5)));
+  const transcript = buildTranscriptText(dropped, maxTranscriptChars);
   const baseUserPrompt =
     'Summarize the following earlier conversation turns faithfully and concisely. ' +
     'Preserve key facts, constraints, decisions, identifiers, and open tasks. ' +
@@ -165,7 +184,7 @@ export async function compact({
     }
 
     if (needsRetry) {
-      usedMaxTokens = Math.max(apiMaxTokens * 2, 8192);
+      usedMaxTokens = Math.min(maxCap, Math.max(apiMaxTokens * 2, Math.min(8192, maxCap)));
       const retryPrompt =
         `${baseUserPrompt}\n\nKeep internal reasoning minimal and output the concise summary directly (~${targetSummaryTokens} tokens).`;
       const retryResp = await callModel({

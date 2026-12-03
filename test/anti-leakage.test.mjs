@@ -53,10 +53,13 @@ test('Static anti-leakage verification across P0, B02, B03, B04, B10 workers', (
   );
   assert.deepEqual(kept, [{ kind: 'path', value: 'src/auth/token.js' }]);
 
-  // 4. B04 (b04.mjs): No ${JSON.stringify(st.expected)} leak in synthetic turns, >= 14 neutral diagnostic turns per stage
+  // 4. B04 (b04.mjs): No ${JSON.stringify(st.expected)} leak in synthetic turns, >= 14 neutral diagnostic turns per stage,
+  //    and invokes maybeCompactDuringReplay across synthetic replay turns
   const b04Src = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'b04.mjs'), 'utf8');
   assert.doesNotMatch(b04Src, /JSON\.stringify\(st\.expected\)/);
   assert.match(b04Src, /for\s*\(\s*let d = 1;\s*d <= 14;/);
+  assert.match(b04Src, /await maybeCompactDuringReplay\?\.\(\{\s*turnNum:\s*curTurn\s*\}\)/);
+  assert.match(b04Src, /await maybeCompactDuringReplay\?\.\(\{\s*turnNum:\s*sliceTurn\s*\}\)/);
 
   // 5. B10 (b10.mjs + tau2_bridge.py): Official policy in Turn 1 (not pinned in systemPrompt), real scenario + unknown_info in Turn 2,
   // neutral Turns 3..14 with maybeCompactDuringReplay, zero reasonForCall/knownInfo/unknownInfo/taskInstr in after-R1,
@@ -75,11 +78,13 @@ test('Static anti-leakage verification across P0, B02, B03, B04, B10 workers', (
   assert.doesNotMatch(b10R1Slice, /reasonForCall|knownInfo|unknownInfo|taskInstr/);
   assert.doesNotMatch(b10Src, /hasMutated/);
   assert.match(b10Src, /runB10ConfirmationLoop\([\s\S]*maxRounds:\s*3/);
+  assert.match(b10Src, /LITELLM_LOCAL_MODEL_COST_MAP/);
 
   const tau2BridgeSrc = fs.readFileSync(path.join(REPO_ROOT, 'workers', 'tau2_bridge.py'), 'utf8');
   assert.match(tau2BridgeSrc, /"simulated_time":\s*simulated_time/);
   assert.match(tau2BridgeSrc, /def extract_simulated_time/);
   assert.match(tau2BridgeSrc, /2024-05-15 15:00:00 EST/);
+  assert.match(tau2BridgeSrc, /LITELLM_LOCAL_MODEL_COST_MAP/);
 });
 
 test('B05 partial credit parser handles JSON criteria/passed and preserves pytest output parsing', () => {

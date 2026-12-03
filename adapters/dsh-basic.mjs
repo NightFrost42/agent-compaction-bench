@@ -36,6 +36,8 @@ export class DshBasicAdapter extends CompactionAdapter {
       headroomTokens: requestedHeadroom,
     });
 
+    const summaryMaxTokens = Math.max(1, Math.floor(Number(cfg.maxTokens ?? ctx.maxTokens ?? 16384)));
+
     this.cordisRoot = new Context();
     const meterFn = this.meterFn;
     const mounting = this.cordisRoot.plugin({
@@ -53,6 +55,7 @@ export class DshBasicAdapter extends CompactionAdapter {
           auto: false,
           thresholdRatio: ctx.thresholdRatio,
           headroomTokens: budget.effectiveHeadroomTokens,
+          maxTokens: summaryMaxTokens,
           ...(cfg.retainTokens != null ? { retainTokens: cfg.retainTokens } : { retainRatio: ctx.retainRatio }),
           compactionRetries: cfg.compactionRetries ?? 2,
           maxOverflowRetries: cfg.maxOverflowRetries ?? 1,

@@ -7,7 +7,12 @@ import { createTokenMeter, estimateToolDefsTokens } from '../adapters/base.mjs';
 import { resolveBenchmarkConfig } from '../lib/config.mjs';
 import { computeHeadToHeadVsBaseline, computeParetoFrontier } from '../lib/metrics.mjs';
 import { generateReport } from '../lib/report.mjs';
-import { classifyRetryableFailure, readLatestJobRecord, runConcurrentJobs } from '../lib/scheduler.mjs';
+import {
+  classifyRetryableFailure,
+  isDeterministicNonTransientFailure,
+  readLatestJobRecord,
+  runConcurrentJobs,
+} from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { StandaloneSession } from '../lib/standalone-session.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
@@ -17,6 +22,15 @@ test('Block 2: scheduler FIFO queue-tail auto-retry handles exit-0 failed JSONL 
   assert.equal(classifyRetryableFailure({ errorMessage: 'UPSTREAM_GATEWAY_ERROR: 502 Bad Gateway' }).retryable, true);
   assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorCode: 'UPSTREAM_CONTENT_FILTER', errorMessage: 'content_filter' } }).retryable, true);
   assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorCode: 'api_error', errorMessage: 'connection lost mid-reply (stream error: stream ID 763; INTERNAL_ERROR; received from peer)' } }).retryable, true);
+  const piAiErrRec = {
+    status: 'failed',
+    errorCode: 'PI_AI_ERROR',
+    errorMessage: 'The request could not be completed. Please retry or contact support.',
+  };
+  assert.deepEqual(classifyRetryableFailure({ record: piAiErrRec }), { retryable: true, reason: 'transient-upstream' });
+  assert.equal(isDeterministicNonTransientFailure(piAiErrRec), false);
+  assert.equal(isDeterministicNonTransientFailure({ status: 'failed', errorCode: 'CONTEXT_LENGTH_EXCEEDED', errorMessage: 'maximum context length' }), true);
+  assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorCode: 'CONTEXT_LENGTH_EXCEEDED', errorMessage: 'maximum context length' } }).retryable, false);
   assert.equal(classifyRetryableFailure({ record: { status: 'budget-capped', errorCode: 'BUDGET_HARD_STOP' } }).retryable, false);
   assert.equal(classifyRetryableFailure({ errorMessage: 'COMPACTION_CAPACITY_BLOCKED: threshold exceeded' }).retryable, false);
   assert.equal(classifyRetryableFailure({ record: { status: 'failed', errorMessage: 'summarization produced no text summary content' } }).retryable, false);
