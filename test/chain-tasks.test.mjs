@@ -670,8 +670,12 @@ test('long-100k taskOverrides have zero duplicate IDs, satisfy upgraded chain le
     assert.ok(parseChainTaskId(id).subTaskIds.length >= 7, `Expanded B09 chain "${id}" must have >= 7 tasks`);
   }
   for (const id of longProfile.taskOverrides.B10.slice(2)) {
-    assert.ok(parseB10TaskSpec(id).subTasks.length >= 18, `Expanded B10 chain "${id}" must have >= 18 tickets`);
+    const spec = parseB10TaskSpec(id);
+    assert.equal(spec.domain, 'retail', `Expanded B10 tail chain "${id}" must be retail`);
+    assert.ok(spec.subTasks.length >= 35, `Expanded B10 retail chain "${id}" must have >= 35 tickets`);
   }
+  const retailKeys = longProfile.taskOverrides.B10.slice(2).flatMap((id) => parseB10TaskSpec(id).subTasks.map((s) => s.taskKey));
+  assert.equal(new Set(retailKeys).size, retailKeys.length, 'B10 long-100k retail chains must be mutually non-overlapping');
   for (const id of longProfile.taskOverrides.B11.slice(3)) {
     assert.ok(parseChainTaskId(id).subTaskIds.length >= 7, `Expanded B11 chain "${id}" must have >= 7 sessions`);
   }

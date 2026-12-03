@@ -71,8 +71,8 @@
         "B10": [
           "chain:airline:0+airline:1+airline:2+airline:7+airline:8+airline:9+airline:10+airline:11+airline:12+airline:13+airline:14+airline:15+airline:16+airline:17+airline:19+airline:20+airline:21+airline:22+airline:24+airline:25+airline:26+airline:27+airline:35+airline:36+airline:45",
           "chain:airline:3+airline:4+airline:5+airline:6+airline:18+airline:23+airline:28+airline:29+airline:30+airline:31+airline:32+airline:33+airline:34+airline:37+airline:38+airline:39+airline:40+airline:41+airline:42+airline:43+airline:44+airline:46+airline:47+airline:48+airline:49",
-          "chain:retail:0+retail:1+retail:2+retail:3+retail:4+retail:5+retail:6+retail:7+retail:8+retail:9+retail:10+retail:11+retail:12+retail:13+retail:14+retail:15+retail:16+retail:17+retail:18+retail:19+retail:20+retail:21+retail:22+retail:23+retail:25",
-          "chain:retail:26+retail:27+retail:28+retail:29+retail:30+retail:31+retail:32+retail:33+retail:34+retail:35+retail:36+retail:37+retail:38+retail:39+retail:40+retail:41+retail:42+retail:43+retail:44+retail:45+retail:46+retail:47+retail:48+retail:49+retail:50"
+          "chain:retail:1+retail:3+retail:4+retail:6+retail:8+retail:11+retail:13+retail:15+retail:17+retail:22+retail:23+retail:26+retail:28+retail:29+retail:32+retail:34+retail:38+retail:39+retail:41+retail:44+retail:46+retail:49+retail:51+retail:52+retail:54+retail:56+retail:58+retail:60+retail:61+retail:78+retail:87+retail:101+retail:104+retail:109+retail:111",
+          "chain:retail:0+retail:2+retail:5+retail:7+retail:9+retail:14+retail:16+retail:18+retail:19+retail:20+retail:21+retail:27+retail:30+retail:31+retail:33+retail:35+retail:37+retail:40+retail:42+retail:43+retail:45+retail:47+retail:48+retail:53+retail:55+retail:59+retail:63+retail:64+retail:66+retail:69+retail:98+retail:102+retail:103+retail:110+retail:112"
         ],
         "B11": [
           "chain:conv-26:q0+conv-41:q0+conv-42:q2+conv-43:q6",
