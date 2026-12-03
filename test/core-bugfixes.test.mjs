@@ -9,6 +9,7 @@ import { estimateFullMessageTokens, estimateTextTokens } from '../adapters/base.
 import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
 import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
 import { resolveBenchmarkConfig } from '../lib/config.mjs';
+import { callModelWithRetry, createOpenAiWire, StandaloneBlockAssembler } from '../lib/openai-wire.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { runConcurrentJobs } from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
@@ -1119,5 +1120,204 @@ test('resolvePythonExecutable real execFileSync probe skips broken fake venv and
     else process.env.BENCH_PYTHON = prevBench;
     fs.rmSync(tmpCache, { recursive: true, force: true });
   }
+});
+
+test('createOpenAiWire allows slow steady chunked streaming past idle window and aborts promptly on stream stall or total cap', async () => {
+  const modelSpec = {
+    id: 'mock-stream-model',
+    model: 'mock-stream-model',
+    baseUrl: 'https://mock.upstream.local/v1',
+    contextWindow: 100000,
+    maxTokens: 16384,
+    pricing: { inputPerMTok: 1, outputPerMTok: 1, cacheReadPerMTok: 0.1 },
+  };
+  const encoder = new TextEncoder();
+
+  // 1) Slow steady streaming: 6 chunks spaced 55ms apart (~330ms > 130ms idle/firstByte) must finish 200 intact
+  {
+    const slowChunks = [
+      'data: {"model":"mock-stream-model","choices":[{"delta":{"content":"part1 "}}]}\n\n',
+      'data: {"model":"mock-stream-model","choices":[{"delta":{"content":"part2 "}}]}\n\n',
+      'data: {"model":"mock-stream-model","choices":[{"delta":{"content":"part3 "}}]}\n\n',
+      'data: {"model":"mock-stream-model","choices":[{"delta":{"content":"part4 "}}]}\n\n',
+      'data: {"model":"mock-stream-model","choices":[{"delta":{"content":"part5"}}]}\n\n',
+      'data: {"model":"mock-stream-model","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20}}\n\ndata: [DONE]\n\n',
+    ];
+    const fetchImpl = async () => {
+      let idx = 0;
+      const body = new ReadableStream({
+        async pull(controller) {
+          if (idx >= slowChunks.length) {
+            controller.close();
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 55));
+          controller.enqueue(encoder.encode(slowChunks[idx++]));
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const wire = createOpenAiWire({
+      benchId: 'B03',
+      taskId: 'slow-steady',
+      modelSpec,
+      armName: 'test-arm',
+      apiKey: 'mock-key',
+      fetchImpl,
+      gatewayRetryDelaysMs: [],
+      firstByteTimeoutMs: 130,
+      streamIdleTimeoutMs: 130,
+      totalTimeoutMs: 3000,
+    });
+    const resp = await wire.dispatch({
+      method: 'POST',
+      url: '/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'mock-stream-model', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    assert.equal(resp.status, 200);
+    for (const part of ['part1 ', 'part2 ', 'part3 ', 'part4 ', 'part5', '[DONE]']) {
+      assert.ok(resp.bodyText.includes(part), `Expected slow stream output to contain "${part}"`);
+    }
+    assert.equal(wire.wireCalls.length, 1);
+    assert.equal(wire.wireCalls[0].error, null);
+  }
+
+  // 2) Mid-stream stall (> streamIdleTimeoutMs after first chunk) aborts promptly with WIRE_STREAM_IDLE_TIMEOUT
+  {
+    const fetchImpl = async () => {
+      let sentFirst = false;
+      const body = new ReadableStream({
+        async pull(controller) {
+          if (!sentFirst) {
+            sentFirst = true;
+            await new Promise((r) => setTimeout(r, 10));
+            controller.enqueue(encoder.encode('data: {"model":"mock-stream-model","choices":[{"delta":{"content":"hello"}}]}\n\n'));
+            return;
+          }
+          await new Promise(() => {});
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const wire = createOpenAiWire({
+      benchId: 'B03',
+      taskId: 'mid-stall',
+      modelSpec,
+      armName: 'test-arm',
+      apiKey: 'mock-key',
+      fetchImpl,
+      gatewayRetryDelaysMs: [],
+      firstByteTimeoutMs: 500,
+      streamIdleTimeoutMs: 80,
+      totalTimeoutMs: 10000,
+    });
+    const started = Date.now();
+    const resp = await wire.dispatch({
+      method: 'POST',
+      url: '/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'mock-stream-model', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 2000, `Expected stalled stream to abort well before 10s totalTimeoutMs, took ${elapsed}ms`);
+    assert.equal(resp.status, 502);
+    assert.match(resp.bodyText, /WIRE_STREAM_IDLE_TIMEOUT/);
+    assert.equal(wire.wireCalls.length, 1);
+    assert.match(wire.wireCalls[0].error ?? '', /WIRE_STREAM_IDLE_TIMEOUT/);
+  }
+
+  // 3) Total wall-clock cap aborts with WIRE_TOTAL_TIMEOUT even when chunks keep arriving
+  {
+    let stopTick = false;
+    const fetchImpl = async (_url, init) => {
+      init?.signal?.addEventListener('abort', () => { stopTick = true; }, { once: true });
+      const body = new ReadableStream({
+        async pull(controller) {
+          if (stopTick) return;
+          await new Promise((r) => setTimeout(r, 35));
+          if (!stopTick) {
+            controller.enqueue(encoder.encode('data: {"model":"mock-stream-model","choices":[{"delta":{"content":"x"}}]}\n\n'));
+          }
+        },
+        cancel() {
+          stopTick = true;
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const wire = createOpenAiWire({
+      benchId: 'B03',
+      taskId: 'total-cap',
+      modelSpec,
+      armName: 'test-arm',
+      apiKey: 'mock-key',
+      fetchImpl,
+      gatewayRetryDelaysMs: [],
+      firstByteTimeoutMs: 500,
+      streamIdleTimeoutMs: 300,
+      totalTimeoutMs: 140,
+    });
+    const started = Date.now();
+    const resp = await wire.dispatch({
+      method: 'POST',
+      url: '/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'mock-stream-model', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 2000, `Expected totalTimeoutMs cap to fire promptly, took ${elapsed}ms`);
+    assert.equal(resp.status, 502);
+    assert.match(resp.bodyText, /WIRE_TOTAL_TIMEOUT/);
+    assert.equal(wire.wireCalls.length, 1);
+    assert.match(wire.wireCalls[0].error ?? '', /WIRE_TOTAL_TIMEOUT/);
+  }
+});
+
+test('callModelWithRetry composes caller signal via AbortSignal.any and downstream timeouts match 100K budgets', async () => {
+  const callerAc = new AbortController();
+  let observedSignal = null;
+  const mockHost = { BlockAssembler: StandaloneBlockAssembler };
+  const mockAdapter = {
+    async *stream(reqParams) {
+      observedSignal = reqParams.signal;
+      assert.ok(observedSignal && typeof observedSignal.aborted === 'boolean');
+      assert.equal(observedSignal.aborted, false);
+      callerAc.abort(new Error('CALLER_ABORTED'));
+      assert.equal(observedSignal.aborted, true);
+      yield { type: 'text-delta', index: 0, text: 'ok' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+
+  const res = await callModelWithRetry(
+    mockHost,
+    mockAdapter,
+    {
+      model: 'mock-model',
+      sessionId: 'sess-signal',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      purpose: 'chat',
+      signal: callerAc.signal,
+    },
+    {
+      maxAttempts: 1,
+      modelSpec: { id: 'mock-model', model: 'mock-model', maxTokens: 4096, contextWindow: 100000 },
+    },
+  );
+  assert.equal(res.attempts, 1);
+  assert.equal(observedSignal?.aborted, true);
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const wireSrc = fs.readFileSync(path.join(repoRoot, 'lib', 'openai-wire.mjs'), 'utf8');
+  const dshPluginSrc = fs.readFileSync(path.join(repoRoot, 'adapters', 'dsh-plugin.mjs'), 'utf8');
+  const sessionRunnerSrc = fs.readFileSync(path.join(repoRoot, 'lib', 'session-runner.mjs'), 'utf8');
+
+  assert.match(wireSrc, /AbortSignal\.timeout\(660000\)/);
+  assert.match(wireSrc, /AbortSignal\.any\(\[params\.signal,\s*attemptTimeoutSignal\]\)/);
+  assert.match(dshPluginSrc, /localHttpRequest\([^)]*timeoutMs\s*=\s*600000/);
+  assert.match(dshPluginSrc, /startWireProxyHop[\s\S]*?timeoutMs:\s*600000/);
+  assert.match(dshPluginSrc, /summaryTimeoutMs:\s*300000/);
+  assert.match(sessionRunnerSrc, /compactIfNeeded\(adapterCtx,\s*trigger,\s*AbortSignal\.timeout\(600000\)\)/);
 });
 

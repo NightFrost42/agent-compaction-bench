@@ -85,7 +85,7 @@ export function interpolateTemplate(val, vars) {
   return val;
 }
 
-function localHttpRequest({ url, method = 'GET', headers = {}, body = null, timeoutMs = 240000 }) {
+function localHttpRequest({ url, method = 'GET', headers = {}, body = null, timeoutMs = 600000 }) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const req = http.request(
@@ -193,7 +193,7 @@ async function startWireProxyHop({
         method: req.method,
         headers: fwdHeaders,
         body: reqBuf.length ? reqBuf : null,
-        timeoutMs: 240000,
+        timeoutMs: 600000,
       });
       const outHeaders = {};
       for (const [k, v] of Object.entries(upResp.headers)) {
@@ -703,7 +703,7 @@ export class DshPluginAdapter extends CompactionAdapter {
         ...(cfg.retainTokens != null ? {} : { retainRatio: ctx.retainRatio }),
         headroomTokens: budget.effectiveHeadroomTokens,
         windowFallback: budget.controlledContextWindow,
-        summaryTimeoutMs: 180000,
+        summaryTimeoutMs: 300000,
         summaryRetryCount: 2,
         summaryRetryDelayMs: 1000,
         ...cfg,
