@@ -8,8 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { estimateFullMessageTokens, estimateTextTokens } from '../adapters/base.mjs';
 import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
 import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
-import { resolveBenchmarkConfig } from '../lib/config.mjs';
-import { callModelWithRetry, createOpenAiPiAdapter, createOpenAiWire, StandaloneBlockAssembler } from '../lib/openai-wire.mjs';
+import { computeUsd, resolveBenchmarkConfig } from '../lib/config.mjs';
+import {
+  callModelWithRetry,
+  createOpenAiPiAdapter,
+  createOpenAiWire,
+  createStandaloneOpenAiAdapter,
+  normUsage,
+  StandaloneBlockAssembler,
+} from '../lib/openai-wire.mjs';
 import { generateReport } from '../lib/report.mjs';
 import { runConcurrentJobs } from '../lib/scheduler.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
@@ -1529,5 +1536,126 @@ test('resolvePythonExecutable uses lightweight find_spec (45s timeout) and trust
     else process.env.PYTHONPATH = prevPyPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('createStandaloneOpenAiAdapter emits DSH disjoint 3-bucket usage and totalTokens for streaming high-cache OpenAI SSE without billing drift', async () => {
+  const rawUsage = {
+    prompt_tokens: 75829,
+    completion_tokens: 183,
+    total_tokens: 76012,
+    prompt_tokens_details: { cached_tokens: 75571 },
+  };
+  const sseBody =
+    `data: ${JSON.stringify({ model: 'gpt-mock', choices: [{ delta: { content: 'ok' } }] })}\n\n` +
+    `data: ${JSON.stringify({ model: 'gpt-mock', choices: [{ delta: {}, finish_reason: 'stop' }], usage: rawUsage })}\n\n` +
+    'data: [DONE]\n\n';
+
+  const { adapter } = createStandaloneOpenAiAdapter(
+    'https://mock.usage.local/v1',
+    { id: 'm1', model: 'gpt-mock', contextWindow: 100000, maxTokens: 4096 },
+    {
+      apiKey: 'sk-usage-mock',
+      fetchImpl: async () => new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    },
+  );
+
+  const events = [];
+  for await (const ev of adapter.stream({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })) {
+    events.push(ev);
+  }
+  const usageEv = events.find((e) => e.type === 'usage');
+  assert.ok(usageEv, 'Expected streaming usage event');
+  assert.deepEqual(usageEv.usage, {
+    inputTokens: 258,
+    cacheReadTokens: 75571,
+    cacheWriteTokens: 0,
+    outputTokens: 183,
+    totalTokens: 76012,
+  });
+  assert.equal(
+    usageEv.usage.inputTokens + usageEv.usage.cacheReadTokens + usageEv.usage.cacheWriteTokens,
+    75829,
+  );
+
+  // normUsage(rawUsage) and normUsage(null, usageEv.usage) + computeUsd produce identical totals/cacheHitRate/billing
+  const wireNorm = normUsage(rawUsage);
+  const fallbackNorm = normUsage(null, usageEv.usage);
+  const pricing = { prompt: 2e-6, cachedInput: 0.5e-6, cacheWrite: 0, completion: 8e-6 };
+  assert.equal(wireNorm.inputTokens, 75829);
+  assert.equal(fallbackNorm.inputTokens, 75829);
+  assert.equal(fallbackNorm.cachedInputTokens, 75571);
+  assert.equal(fallbackNorm.cacheHitRate, wireNorm.cacheHitRate);
+  assert.equal(computeUsd(fallbackNorm, pricing), computeUsd(wireNorm, pricing));
+});
+
+test('createStandaloneOpenAiAdapter emits disjoint 3-bucket usage for non-streaming JSON and preserves already-disjoint upstream buckets', async () => {
+  const highCachePayload = {
+    id: 'chatcmpl-mock',
+    model: 'gpt-mock',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+    usage: {
+      prompt_tokens: 75829,
+      completion_tokens: 183,
+      total_tokens: 76012,
+      prompt_tokens_details: { cached_tokens: 75571 },
+    },
+  };
+  const { adapter: jsonAdapter } = createStandaloneOpenAiAdapter(
+    'https://mock.usage.local/v1',
+    { id: 'm1', model: 'gpt-mock', contextWindow: 100000, maxTokens: 4096 },
+    {
+      apiKey: 'sk-usage-mock',
+      fetchImpl: async () => new Response(JSON.stringify(highCachePayload), { status: 200, headers: { 'content-type': 'application/json' } }),
+    },
+  );
+  const jsonEvents = [];
+  for await (const ev of jsonAdapter.stream({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })) {
+    jsonEvents.push(ev);
+  }
+  const jsonUsageEv = jsonEvents.find((e) => e.type === 'usage');
+  assert.deepEqual(jsonUsageEv?.usage, {
+    inputTokens: 258,
+    cacheReadTokens: 75571,
+    cacheWriteTokens: 0,
+    outputTokens: 183,
+    totalTokens: 76012,
+  });
+  assert.equal(
+    jsonUsageEv.usage.inputTokens + jsonUsageEv.usage.cacheReadTokens + jsonUsageEv.usage.cacheWriteTokens,
+    75829,
+  );
+
+  // Upstream already reporting disjoint Anthropic-style buckets (rawInput < cacheRead + cacheWrite) must NOT underflow
+  const disjointPayload = {
+    id: 'chatcmpl-disjoint',
+    model: 'mock-anth',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage: {
+      input_tokens: 258,
+      cache_read_input_tokens: 75571,
+      cache_creation_input_tokens: 100,
+      output_tokens: 183,
+    },
+  };
+  const { adapter: anthAdapter } = createStandaloneOpenAiAdapter(
+    'https://mock.usage.local/v1',
+    { id: 'm1', model: 'mock-anth', contextWindow: 100000, maxTokens: 4096 },
+    {
+      apiKey: 'sk-usage-mock',
+      fetchImpl: async () => new Response(JSON.stringify(disjointPayload), { status: 200, headers: { 'content-type': 'application/json' } }),
+    },
+  );
+  const anthEvents = [];
+  for await (const ev of anthAdapter.stream({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })) {
+    anthEvents.push(ev);
+  }
+  const anthUsageEv = anthEvents.find((e) => e.type === 'usage');
+  assert.deepEqual(anthUsageEv?.usage, {
+    inputTokens: 258,
+    cacheReadTokens: 75571,
+    cacheWriteTokens: 100,
+    outputTokens: 183,
+    totalTokens: 76112,
+  });
 });
 
