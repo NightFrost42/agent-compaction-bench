@@ -2,6 +2,17 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.4.0] - 2026-12-04
+
+### Added
+- **Same-Scale `long-100k` 6-Dimension Track (`--profile long-100k`, `--window-scale 100k`)**: Added full 100K long-window track (`contextWindow=100000`, `thresholdRatio=0.80`, `retainRatio=0.10`) with continuous multi-task `chain:` shifts across `B02/B03/B06/B07/B09/B10/B11/B12/B14` (`B06` 3×7-issue, `B07` 3×6-issue, `B10` 1×40 airline + 3×35 retail mutating chains) and `[Window-Incompatible]` auto-badging under `<= 40K` strict windows.
+- **2D Pareto Scatter Plot & Upgraded Engineering Radar (`lib/charts.mjs`)**: Added synchronized static SVG + interactive HTML 2D Pareto scatter plots featuring compacting-arm focused X-axes, 70% usable-gate reference guide, true 2D bounding-box and scatter-dot collision avoidance, soft leader lines, and arm-color label swatches; upgraded Engineering Radar with `log2` relative E2E speed, task-weighted KV cache recovery, and reference `Cum R (×)`.
+- **Smart `--resume` & Work-Stealing Scheduler (`lib/scheduler.mjs`)**: Added deterministic non-transient failure skipping (`DETERMINISTIC_NON_TRANSIENT_FAILURE_RE`, incl. `SUMMARY_ALL_FAILED`, overridable via `--retry-failed`), cross-model work-stealing with Docker pending-demand caps, configurable `dockerConcurrency`, `step/end` + `sessionMemory` plugin telemetry hooks, and collision-free Docker container naming.
+
+### Changed & Fixed
+- **Pareto Gate, Linear Savings Dominance & Risk Summary Clarity (`lib/metrics.mjs`, `lib/charts.mjs`, `lib/report.mjs`)**: Raised `MIN_FRONTIER_QUALITY_PCT` to `70%` and switched Pareto compression dominance to linear `Token Savings %` (`±3.0%` dead-zone, quality `±1.0 pp`); aligned `[BASELINE_INCOMPLETE]` retention denominators, paired `Total Cost Δ%` / `E2E Δ%`, full-attempt `Total USD`, and per-arm failure attribution in executive summaries (keeping `AUDIT_RETRY` strictly inside diagnostics).
+- **Wire Streaming Timeouts, Protocol & 100K Fixes (`lib/openai-wire.mjs`, `lib/session-runner.mjs`, `workers/_common.mjs`, `workers/b03.mjs`, `adapters/`)**: Replaced fixed 210s/240s timeouts with dual first-byte (`180s`) / per-chunk idle (`120s`, `WIRE_STREAM_IDLE_TIMEOUT`) + `600s` total (`callModelWithRetry` `660s` + `AbortSignal.any`) streaming guards; normalized DSH `tool/result` `role: 'tool'` + `toolCallId`, namespaced `B03` chain `call_id`s, narrowed `B10` email follow-up regex, bounded 100K `dsh-basic`/`naive-summary` token limits, and switched `resolvePythonExecutable` module probing to lightweight `importlib.util.find_spec` (`45s` timeout + explicit env `ETIMEDOUT` fallback).
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
