@@ -141,9 +141,19 @@ export function parseJudgeJson(txt) {
 /**
  * Execute an OpenAI-compatible LLM judge call routed through `runConfig.judge`, recording usage & cost in billing.
  */
-export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt, maxTokens = 512, host = null }) {
-  const judgeSpec = runConfig.judge ?? runConfig.models?.[0];
-  if (!judgeSpec) throw new Error(`No judge or primary model configured for ${benchId}`);
+export async function runLlmJudge({
+  runConfig,
+  benchId,
+  taskId,
+  armName,
+  prompt,
+  maxTokens = 512,
+  host = null,
+  reasoningEffort = null,
+}) {
+  const baseJudgeSpec = runConfig.judge ?? runConfig.models?.[0];
+  if (!baseJudgeSpec) throw new Error(`No judge or primary model configured for ${benchId}`);
+  const judgeSpec = reasoningEffort ? { ...baseJudgeSpec, reasoningEffort } : baseJudgeSpec;
   const resolvedHost = host ?? (runConfig.hostModules ? await loadHostModules(runConfig.hostModules) : createStandaloneHost());
   const apiKey = resolveApiKey(judgeSpec.apiKeyEnv);
   const redact = makeRedactor(apiKey);
@@ -194,7 +204,10 @@ export async function runLlmJudge({ runConfig, benchId, taskId, armName, prompt,
       );
     }
     await wire.flushWire();
-    return out;
+    return {
+      ...out,
+      usage: wire.wireCalls.at(-1)?.usage ?? null,
+    };
   } finally {
     piWrap.dispose();
     wire.close();

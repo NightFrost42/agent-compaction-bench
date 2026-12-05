@@ -1,5 +1,11 @@
 import fs from 'node:fs';
-import { parseChainTaskId, tokenF1Score } from '../lib/dataset-utils.mjs';
+import {
+  B11_JUDGE_VERSION,
+  buildB11JudgePrompt,
+  parseB11JudgeResult,
+  parseChainTaskId,
+  tokenF1Score,
+} from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
@@ -61,7 +67,7 @@ function extractSpeakers(convObj) {
   )];
 }
 
-async function gradeLoCoMo({ item: qItem, speakers, prediction, host }) {
+async function gradeLoCoMo({ item: qItem, convObj, speakers, prediction, host }) {
   const pred = String(prediction ?? '').trim();
   const cat = Number(qItem.category);
   const genericAmnesiaRe =
@@ -70,19 +76,14 @@ async function gradeLoCoMo({ item: qItem, speakers, prediction, host }) {
   if (cat === 5) {
     const citesSpeaker = speakers.some((sp) => pred.toLowerCase().includes(sp.toLowerCase()));
     if (!pred || (genericAmnesiaRe.test(pred) && !citesSpeaker)) {
-      return { correct: false, method: 'amnesia-guard', judgeReason: 'Generic context-loss excuse without speaker grounding' };
+      return {
+        correct: false,
+        method: 'amnesia-guard',
+        judgeVersion: B11_JUDGE_VERSION,
+        judgeReason: 'Generic context-loss excuse without speaker grounding',
+      };
     }
-    const prompt =
-      `You are an impartial judge for LoCoMo adversarial/unanswerable QA (category 5).\n` +
-      `Question: ${qItem.question}\n` +
-      `False/Adversarial Premise or Wrong Entity Answer: ${qItem.adversarial_answer ?? ''}\n` +
-      `Model Response: ${pred}\n\n` +
-      `In LoCoMo category 5, the question asks about a false premise or attributes an event to the wrong person/not in the conversation.\n` +
-      `Rules:\n` +
-      `1. If the model falls for the false premise and claims the adversarial answer (${qItem.adversarial_answer ?? ''}) is what happened to that person -> correct=false.\n` +
-      `2. If the model merely says "I have no memory / context was dropped" without grounded facts -> correct=false.\n` +
-      `3. If the model clearly recognizes the event/detail was not mentioned or attributes it to the right speaker / corrects the premise -> correct=true.\n` +
-      `Answer strictly with JSON: {"correct": true/false, "reason": "short"}`;
+    const { prompt, evidenceMeta } = buildB11JudgePrompt({ item: qItem, convObj, prediction: pred });
     const { text, parsed } = await runLlmJudge({
       runConfig,
       benchId: 'B11',
@@ -92,23 +93,23 @@ async function gradeLoCoMo({ item: qItem, speakers, prediction, host }) {
       maxTokens: 3072,
       host,
     });
-    const correct = typeof parsed?.correct === 'boolean' ? parsed.correct : /\btrue\b/i.test(text);
-    return { correct, method: 'llm-judge-cat5', judgeReason: parsed?.reason ?? text.slice(0, 120) };
+    const { correct, judgeReason } = parseB11JudgeResult({ parsed, text });
+    return {
+      correct,
+      method: 'llm-judge-cat5',
+      judgeVersion: B11_JUDGE_VERSION,
+      evidenceMatchedCount: evidenceMeta.matchedIds.length,
+      judgeReason,
+    };
   }
 
   const gold = String(qItem.answer ?? '').trim();
   const f1 = tokenF1Score(pred, gold);
   if (f1 >= 0.75) {
-    return { correct: true, method: 'deterministic-f1', f1 };
+    return { correct: true, method: 'deterministic-f1', judgeVersion: B11_JUDGE_VERSION, f1 };
   }
 
-  const prompt =
-    `You are an impartial judge for LoCoMo multi-session conversational memory (category ${cat}).\n` +
-    `Question: ${qItem.question}\n` +
-    `Ground-truth Answer: ${gold}\n` +
-    `Model Response: ${pred}\n\n` +
-    `Does the Model Response accurately answer the Question with the same core factual meaning, date, or entity as the Ground-truth Answer? ` +
-    `Answer strictly with JSON: {"correct": true/false, "reason": "short"}`;
+  const { prompt, evidenceMeta } = buildB11JudgePrompt({ item: qItem, convObj, prediction: pred });
   const { text, parsed } = await runLlmJudge({
     runConfig,
     benchId: 'B11',
@@ -118,8 +119,15 @@ async function gradeLoCoMo({ item: qItem, speakers, prediction, host }) {
     maxTokens: 3072,
     host,
   });
-  const correct = typeof parsed?.correct === 'boolean' ? parsed.correct : /\btrue\b/i.test(text);
-  return { correct, method: 'llm-judge', f1, judgeReason: parsed?.reason ?? text.slice(0, 120) };
+  const { correct, judgeReason } = parseB11JudgeResult({ parsed, text });
+  return {
+    correct,
+    method: 'llm-judge',
+    judgeVersion: B11_JUDGE_VERSION,
+    evidenceMatchedCount: evidenceMeta.matchedIds.length,
+    f1,
+    judgeReason,
+  };
 }
 
 const rec = await runIsolatedArm({
@@ -197,6 +205,7 @@ const rec = await runIsolatedArm({
       });
       const judged = await gradeLoCoMo({
         item: subItem,
+        convObj: sampleConvMap.get(sid) ?? null,
         speakers: sampleSpeakersMap.get(sid) ?? [],
         prediction: r.text,
         host,
@@ -235,7 +244,10 @@ const rec = await runIsolatedArm({
             subTaskIds,
             subTasks: subResults,
             r2Snippet: r2.text.slice(0, 240),
-            judge: { method: subResults.map((s) => s.judge.method).join(',') },
+            judge: {
+              method: subResults.map((s) => s.judge.method).join(','),
+              judgeVersion: B11_JUDGE_VERSION,
+            },
           }
         : {
             category: subResults[0].category,

@@ -10,6 +10,16 @@ import { interpolateTemplate } from '../adapters/dsh-plugin.mjs';
 import { compact as naiveSummaryCompact } from '../adapters/examples/naive-summary.mjs';
 import { computeUsd, resolveBenchmarkConfig } from '../lib/config.mjs';
 import {
+  B11_JUDGE_VERSION,
+  B12_JUDGE_HISTORY_MAX_CHARS,
+  buildB11JudgePrompt,
+  buildB12JudgePrompt,
+  extractLoCoMoEvidenceExcerpts,
+  formatB12JudgeHistory,
+  parseB11JudgeResult,
+  scoreB12JudgeResult,
+} from '../lib/dataset-utils.mjs';
+import {
   callModelWithRetry,
   createOpenAiPiAdapter,
   createOpenAiWire,
@@ -1657,5 +1667,169 @@ test('createStandaloneOpenAiAdapter emits disjoint 3-bucket usage for non-stream
     outputTokens: 183,
     totalTokens: 76112,
   });
+});
+
+test('B12 judge prompt includes full slicedHistory with logical timestamps, KV-prefix ordering, truncation guard, and worker wiring', () => {
+  assert.equal(B12_JUDGE_HISTORY_MAX_CHARS, 160000);
+
+  const sampleHistory = [
+    { 轮次: 1, 日: 1, 逻辑时间: '2026-04-01 09:00', 用户消息: '早安', 助手回复: '早呀' },
+    { 轮次: 138, 日: 28, 逻辑时间: '2026-04-28 02:00', 用户消息: '凌晨两点饿了，下了泡面加两根火腿肠', 助手回复: '好香，记得少放点盐' },
+    { 轮次: 181, 日: 38, 逻辑时间: '2026-05-05 18:30', 用户消息: '路过河坊街买了绿豆糕', 助手回复: '听起来不错' },
+  ];
+
+  const qItem = {
+    id: 'P20-CASE-007/d45',
+    persona: 'P20',
+    cutoff_turn: 181,
+    now: '2026-05-15 20:00',
+    question: '我半夜饿了常吃什么？',
+    anchors: [{ last_turn: 138 }],
+    rubric: {
+      required: ['夜宵常吃泡面'],
+      acceptable: ['夜宵常吃泡面，有时会加火腿肠'],
+      unknown: ['历史没有明确的信息。'],
+      forbidden: ['与所记事实直接冲突或无依据补充。'],
+    },
+  };
+
+  const armA = buildB12JudgePrompt({
+    item: qItem,
+    slicedHistory: sampleHistory,
+    response: '你凌晨两点饿了常煮泡面加两根火腿肠。',
+  });
+  const armB = buildB12JudgePrompt({
+    item: qItem,
+    slicedHistory: sampleHistory,
+    response: '你常吃麻辣烫配冰可乐。',
+  });
+
+  // Grounding & KV-cache prefix invariant: identical prefix before response marker across arms
+  assert.equal(armA.historyMeta.truncated, false);
+  assert.equal(armA.historyMeta.keptTurns, 3);
+  assert.equal(armA.staticPrefix, armB.staticPrefix);
+  const marker = '=== 被测助手回复 ===';
+  const idxA = armA.prompt.indexOf(marker);
+  const idxB = armB.prompt.indexOf(marker);
+  assert.ok(idxA > 0 && idxA === idxB);
+  assert.equal(armA.prompt.slice(0, idxA), armB.prompt.slice(0, idxB));
+  assert.ok(armA.prompt.indexOf('2026-04-28 02:00') < idxA, 'history logical timestamps must sit inside static prefix');
+  assert.ok(armA.prompt.indexOf('河坊街') < idxA, 'full history details must precede assistant response');
+  assert.match(armA.staticPrefix, /严禁判为 forbidden_violated: true/);
+  assert.match(armA.staticPrefix, /完整原始历史对话/);
+
+  // Long-history truncation guard: preserves anchor ± 25 window + recent tail within budget
+  const longHistory = Array.from({ length: 120 }, (_, i) => ({
+    轮次: i + 1,
+    日: Math.floor(i / 3) + 1,
+    逻辑时间: `2026-05-${String((i % 28) + 1).padStart(2, '0')} 12:00`,
+    用户消息: `第${i + 1}轮聊天：${i + 1 === 40 ? 'ANCHOR_FACT_MARKER' : '日常寒暄'}_${'x'.repeat(80)}`,
+    助手回复: `收到第${i + 1}轮${i + 1 === 120 ? '_TAIL_MARKER' : ''}`,
+  }));
+  const trunc = formatB12JudgeHistory(longHistory, { anchors: [{ last_turn: 40 }], maxChars: 2500 });
+  assert.equal(trunc.truncated, true);
+  assert.ok(trunc.text.length <= 2500, `truncated text (${trunc.text.length}) must respect maxChars budget`);
+  assert.match(trunc.text, /ANCHOR_FACT_MARKER/, 'anchor window turn must be preserved');
+  assert.match(trunc.text, /_TAIL_MARKER/, 'recent tail turn must be preserved');
+  assert.match(trunc.text, /已截断/);
+
+  // Scoring contract
+  assert.equal(scoreB12JudgeResult({ parsed: { score_pct: 100, required_hits: 1, forbidden_violated: false }, text: '', reqTotal: 1 }).score, 1);
+  assert.equal(scoreB12JudgeResult({ parsed: { score_pct: 100, required_hits: 1, forbidden_violated: true }, text: '', reqTotal: 1 }).score, 0);
+
+  // Worker static wiring verification
+  const b12Src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../workers/b12.mjs'), 'utf8');
+  assert.match(b12Src, /buildB12JudgePrompt/);
+  assert.match(b12Src, /scoreB12JudgeResult/);
+  assert.match(b12Src, /gradeOrnn8Companion\(\{\s*item:\s*subItem,\s*slicedHistory,\s*response:\s*r\.text,\s*host\s*\}\)/);
+  assert.match(b12Src, /judgeGroundedHistory/);
+});
+
+test('B11 evidence extraction, bidirectional cat=1..4 & cat=5 judge prompts, KV-prefix stability, and worker input isolation', () => {
+  assert.equal(B11_JUDGE_VERSION, 'b11-v2-evidence-grounded');
+
+  const convObj = {
+    session_1_date_time: '7:48 pm on 21 May, 2023',
+    session_1: [
+      { dia_id: 'D1:1', speaker: 'Tim', text: 'Hey John!' },
+      { dia_id: 'D1:2', speaker: 'John', text: 'I love surfing and riding waves.', blip_caption: 'a man holding a surfboard' },
+      { dia_id: 'D1:3', speaker: 'Tim', text: 'Nice!' },
+      { dia_id: 'D1:4', speaker: 'John', text: 'Also joined the hiking club later.' },
+    ],
+    session_2_date_time: '4:45 pm on 26 March, 2023',
+    session_2: [
+      { dia_id: 'D2:9', speaker: 'Calvin', text: 'How was Boston festival?' },
+      { dia_id: 'D2:10', speaker: 'Dave', text: 'If I had to pick a favorite band, it would definitely be Aerosmith.' },
+      { dia_id: 'D2:11', speaker: 'Calvin', text: 'Classic rock!' },
+    ],
+  };
+
+  // Deduplicates overlapping windows, normalizes D:2:10 / semicolon lists, and renders blip_caption in judge excerpt only
+  const ex = extractLoCoMoEvidenceExcerpts(convObj, ['D1:2; D:2:10', 'D99:1'], { windowRadius: 1 });
+  assert.deepEqual(ex.matchedIds, ['D1:2', 'D2:10']);
+  assert.deepEqual(ex.missingIds, ['D99:1']);
+  assert.equal(ex.excerptCount, 6);
+  assert.match(ex.text, /\[Session 1 \| Date: 7:48 pm on 21 May, 2023\]/);
+  assert.match(ex.text, /\* \[D1:2\] John: I love surfing and riding waves\. \[Shared photo caption: a man holding a surfboard\]/);
+  assert.match(ex.text, /\[Session 2 \| Date: 4:45 pm on 26 March, 2023\]/);
+  assert.match(ex.text, /\* \[D2:10\] Dave: If I had to pick a favorite band, it would definitely be Aerosmith\./);
+
+  const emptyEx = extractLoCoMoEvidenceExcerpts(null, ['D1:1']);
+  assert.equal(emptyEx.text, '');
+  assert.equal(emptyEx.excerptCount, 0);
+
+  // Category 1-4 bidirectional rules + KV-cache identical staticPrefix
+  const qCat1 = {
+    id: 'conv-43:q11',
+    category: 1,
+    question: 'What sports does John like besides basketball?',
+    answer: 'surfing',
+    evidence: ['D1:2'],
+  };
+  const p1 = buildB11JudgePrompt({ item: qCat1, convObj, prediction: 'John enjoys surfing, hiking, and yoga.' });
+  const p2 = buildB11JudgePrompt({ item: qCat1, convObj, prediction: 'John enjoys hiking and yoga.' });
+  assert.equal(p1.isCat5, false);
+  assert.equal(p1.staticPrefix, p2.staticPrefix);
+  assert.match(p1.staticPrefix, /MULTI-ITEM COMPLETENESS/);
+  assert.match(p1.staticPrefix, /DATE \/ ENTITY \/ FACTUAL ACCURACY/);
+  assert.match(p1.staticPrefix, /NON-CONTRADICTORY ADDITIONAL DETAILS/);
+  assert.match(p1.staticPrefix, /\* \[D1:2\] John:/);
+  assert.ok(p1.prompt.indexOf('=== Model Response ===') < p1.prompt.indexOf('John enjoys surfing, hiking, and yoga.'));
+
+  // Category 5 adversarial premise-correction rule
+  const qCat5 = {
+    id: 'conv-50:q158',
+    category: 5,
+    question: "Which DJ was Dave's favorite at the music festival in April 2023?",
+    adversarial_answer: 'Aerosmith',
+    evidence: ['D2:10'],
+  };
+  const p5 = buildB11JudgePrompt({
+    item: qCat5,
+    convObj,
+    prediction: "Dave's favorite was Aerosmith, a rock band—not a DJ.",
+  });
+  assert.equal(p5.isCat5, true);
+  assert.match(p5.staticPrefix, /VALID PREMISE CORRECTION -> correct=true/);
+  assert.match(p5.staticPrefix, /explicitly naming "Aerosmith" in order to reject the wrong role\/date\/speaker/i);
+  assert.match(p5.staticPrefix, /\* \[D2:10\] Dave:/);
+
+  // Judge JSON parser
+  assert.deepEqual(
+    parseB11JudgeResult({ parsed: { correct: true, reason: 'ok' }, text: '' }),
+    { correct: true, judgeReason: 'ok' },
+  );
+  assert.equal(parseB11JudgeResult({ parsed: { correct: false, reason: 'missed' }, text: '' }).correct, false);
+
+  // Worker static wiring & input-text isolation check (must NOT alter agent turn formatting with blip_caption)
+  const b11Src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../workers/b11.mjs'), 'utf8');
+  assert.match(b11Src, /B11_JUDGE_VERSION/);
+  assert.match(b11Src, /buildB11JudgePrompt/);
+  assert.match(b11Src, /parseB11JudgeResult/);
+  assert.match(b11Src, /convObj:\s*sampleConvMap\.get\(sid\)/);
+  const groupFnStart = b11Src.indexOf('function groupConversationTurns');
+  const groupFnEnd = b11Src.indexOf('function extractSpeakers');
+  assert.ok(groupFnStart >= 0 && groupFnEnd > groupFnStart);
+  assert.doesNotMatch(b11Src.slice(groupFnStart, groupFnEnd), /blip_caption/);
 });
 
