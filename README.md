@@ -20,6 +20,14 @@ Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery
 
 ---
 
+## Fairness, Impartiality & AI-Assisted Development Disclosure
+
+- **Fairness & Impartiality Commitment**: `agent-compaction-bench` is a neutral, model-agnostic, and plugin-agnostic open-source evaluation harness. All competing arms run in isolated subprocesses under uniform aligned trigger/retain budgets, identical task sets, paired baseline denominators, and open, auditable grading scripts and `results/*.jsonl` transcripts—without vendor favoritism or hidden score adjustments.
+- **AI-Assisted Development Notice**: Large portions of this repository—including harness code, prompt templates, and LLM-as-a-Judge rubrics—were developed and maintained with AI assistance. AI-generated artifacts and automated judges inevitably have occasional gaps, blind spots, or edge-case oversights.
+- **Feedback & Issue Reporting**: If you encounter any **scoring/judging errors**, false positives/negatives, edge-case bugs, or potential fairness issues, please open a [GitHub Issue](https://github.com/NightFrost42/agent-compaction-bench/issues) with the benchmark/task ID, relevant excerpt from `results/*.jsonl`, and reproduction steps so we can fix and verify them transparently.
+
+---
+
 ## Why `agent-compaction-bench`?
 
 | Common Evaluation Pitfall | How `agent-compaction-bench` Solves It |
@@ -402,14 +410,6 @@ runs/run-2026-12-01T12-00-00Z/
 | `B12` | Ornn8 Companion Memory | 1 (Core) | Official | [Ornn8/chat-memory-benchmark](https://github.com/Ornn8/chat-memory-benchmark) *(public `natural-timegrid` dev split)* | MIT |
 | `B13` | OpenAI MRCR | 1 (Core) | Official | [openai/mrcr](https://huggingface.co/datasets/openai/mrcr) *(2/4/8-needle deterministic `SequenceMatcher`)* | MIT |
 | `B14` | MemoryAgentBench | 1 (Core) | Official | [ai-hyz/MemoryAgentBench](https://huggingface.co/datasets/ai-hyz/MemoryAgentBench) *(Conflict Resolution & Accurate Retrieval)* | Apache-2.0 |
-
----
-
-## Fairness, Impartiality & AI-Assisted Development Disclosure
-
-- **Fairness & Impartiality Commitment**: `agent-compaction-bench` is a neutral, model-agnostic, and plugin-agnostic open-source evaluation harness. All competing arms run in isolated subprocesses under uniform aligned trigger/retain budgets, identical task sets, paired baseline denominators, and open, auditable grading scripts and `results/*.jsonl` transcripts—without vendor favoritism or hidden score adjustments.
-- **AI-Assisted Development Notice**: Large portions of this repository—including harness code, prompt templates, and LLM-as-a-Judge rubrics—were developed and maintained with AI assistance. AI-generated artifacts and automated judges inevitably have occasional gaps, blind spots, or edge-case oversights.
-- **Feedback & Issue Reporting**: If you encounter any **scoring/judging errors**, false positives/negatives, edge-case bugs, or potential fairness issues, please open a [GitHub Issue](https://github.com/NightFrost42/agent-compaction-bench/issues) with the benchmark/task ID, relevant excerpt from `results/*.jsonl`, and reproduction steps so we can fix and verify them transparently.
 
 ## Changelog & License
 

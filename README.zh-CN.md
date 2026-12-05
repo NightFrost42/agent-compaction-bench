@@ -20,6 +20,14 @@
 
 ---
 
+## 公正公平声明与 AI 协助声明
+
+- **公正公平声明**：`agent-compaction-bench` 保持中立、模型无关与插件无关的开源立场。所有参评方案均在独立隔离的子进程、对齐的触发/保留预算、统一题集、同题配对分母与公开可审计的判分脚本及 `results/*.jsonl` 原始记录下公平横向评测，不存在任何预设偏向或暗箱改分。
+- **AI 协助开发声明**：本仓库的代码实现、测试脚本、裁判 Prompt 与 LLM-as-a-Judge 评分规则均在 AI 协助下编写与维护。**AI 产物及自动裁判难免存在疏漏、盲区或边界误判。**
+- **问题反馈与 Issue 渠道**：如果您在评测或复核中发现任何**判分错误**、误杀/放水、口径偏差或公平性隐患，欢迎携带题库/题号、对应的 `results/*.jsonl` 片段与复现说明前往 [GitHub Issues](https://github.com/NightFrost42/agent-compaction-bench/issues) 提交反馈，我们将核实并公开修复。
+
+---
+
 ## 为什么需要 `agent-compaction-bench`？
 
 | 传统自测常见坑 | `agent-compaction-bench` 如何彻底解决 |
@@ -355,14 +363,6 @@ runs/run-2026-12-01T12-00-00Z/
 | `B12` | Ornn8 Companion Memory | 1 (Core) | 官方原题 | [Ornn8/chat-memory-benchmark](https://github.com/Ornn8/chat-memory-benchmark) *（公开 `natural-timegrid` 开发集）* | MIT |
 | `B13` | OpenAI MRCR | 1 (Core) | 官方原题 | [openai/mrcr](https://huggingface.co/datasets/openai/mrcr) *（2/4/8 针精确指代召回，100% 确定性判分）* | MIT |
 | `B14` | MemoryAgentBench | 1 (Core) | 官方原题 | [ai-hyz/MemoryAgentBench](https://huggingface.co/datasets/ai-hyz/MemoryAgentBench) *（冲突消解与高精度事件检索）* | Apache-2.0 |
-
----
-
-## 公正公平声明与 AI 协助声明
-
-- **公正公平声明**：`agent-compaction-bench` 保持中立、模型无关与插件无关的开源立场。所有参评方案均在独立隔离的子进程、对齐的触发/保留预算、统一题集、同题配对分母与公开可审计的判分脚本及 `results/*.jsonl` 原始记录下公平横向评测，不存在任何预设偏向或暗箱改分。
-- **AI 协助开发声明**：本仓库的代码实现、测试脚本、裁判 Prompt 与 LLM-as-a-Judge 评分规则均在 AI 协助下编写与维护。**AI 产物及自动裁判难免存在疏漏、盲区或边界误判。**
-- **问题反馈与 Issue 渠道**：如果您在评测或复核中发现任何**判分错误**、误杀/放水、口径偏差或公平性隐患，欢迎携带题库/题号、对应的 `results/*.jsonl` 片段与复现说明前往 [GitHub Issues](https://github.com/NightFrost42/agent-compaction-bench/issues) 提交反馈，我们将核实并公开修复。
 
 ## 更新日志与开源协议
 
