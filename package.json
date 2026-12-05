@@ -30,7 +30,7 @@
   "scripts": {
     "doctor": "node cli.mjs doctor",
     "init": "node cli.mjs init",
-    "test": "node --test test/*.test.mjs",
+    "test": "node scripts/run-tests.mjs",
     "test:full-suite": "node --test test/full-suite-b01-b10.test.mjs",
     "check": "node scripts/check.mjs",
     "prepare-datasets": "node cli.mjs prepare",

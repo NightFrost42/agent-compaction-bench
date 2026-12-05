@@ -1225,8 +1225,16 @@ test('createOpenAiWire allows slow steady chunked streaming past idle window and
 
   // 2) Mid-stream stall (> streamIdleTimeoutMs after first chunk) aborts promptly with WIRE_STREAM_IDLE_TIMEOUT
   {
-    const fetchImpl = async () => {
+    let releaseStall = null;
+    const fetchImpl = async (_url, init) => {
       let sentFirst = false;
+      const onStop = () => {
+        if (releaseStall) {
+          releaseStall();
+          releaseStall = null;
+        }
+      };
+      init?.signal?.addEventListener('abort', onStop, { once: true });
       const body = new ReadableStream({
         async pull(controller) {
           if (!sentFirst) {
@@ -1235,7 +1243,13 @@ test('createOpenAiWire allows slow steady chunked streaming past idle window and
             controller.enqueue(encoder.encode('data: {"model":"mock-stream-model","choices":[{"delta":{"content":"hello"}}]}\n\n'));
             return;
           }
-          await new Promise(() => {});
+          await new Promise((resolve) => {
+            releaseStall = resolve;
+            if (init?.signal?.aborted) onStop();
+          });
+        },
+        cancel() {
+          onStop();
         },
       });
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
