@@ -2,6 +2,13 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.4.1] - 2026-12-05
+
+### Fixed
+- **DSH Disjoint 3-Bucket Stream Usage (`lib/openai-wire.mjs`)**: Added `toDisjointStreamUsage` so `createStandaloneOpenAiAdapter` emits disjoint `inputTokens` / `cacheReadTokens` / `cacheWriteTokens` / `outputTokens` plus `totalTokens` matching `@deepseek-ai/dsh-llm-pi-ai` and `@deepseek-ai/dsh-token-meter` without double-counting cached tokens (leaving `normUsage` and billing ledgers untouched).
+- **B12 Grounded-History Judge (`workers/b12.mjs`, `lib/dataset-utils.mjs`, `workers/_common.mjs`)**: Passed full `slicedHistory` (preserving turn, day, and logical timestamps with a `160,000`-char anchor+tail truncation guard) in KV-prefix-cache-friendly order ahead of the assistant response, updated grounding rules so real historical details are no longer penalized as `forbidden_violated`, recorded `judgeGroundedHistory: true`, and added optional `reasoningEffort` / usage return to `runLlmJudge`.
+- **B11 Evidence-Grounded Bidirectional Judge (`workers/b11.mjs`, `lib/dataset-utils.mjs`)**: Extracted `±1` evidence excerpts from `qItem.evidence` `dia_id`s (preserving agent turn input without `blip_caption`), tightened `cat=1..4` multi-item completeness & date/entity accuracy rules while exempting non-contradictory extra conversation details, fixed `cat=5` premise-correction grading when naming the real entity, and tagged judge outputs with `judgeVersion: 'b11-v2-evidence-grounded'`.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added

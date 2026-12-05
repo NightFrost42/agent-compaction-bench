@@ -1,6 +1,6 @@
 {
   "name": "agent-compaction-bench",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Open, model-agnostic, plugin-agnostic benchmark harness for evaluating AI agent context-compaction plugins and algorithms.",
   "license": "MIT",
