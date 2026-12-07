@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCompatSessionProjections } from '../lib/dsh-session-compat.mjs';
 import {
   CompactionAdapter,
   assertThresholdAlignment,
@@ -16,7 +17,7 @@ export class DshBasicAdapter extends CompactionAdapter {
   }
 
   async mount(ctx) {
-    const { BasicCompactionEngine, Context, ToolResultPruner } = ctx.host;
+    const { BasicCompactionEngine, Context, ToolResultPruner, SessionProjectionRegistry } = ctx.host;
     assert.ok(BasicCompactionEngine && Context && ToolResultPruner, 'DSH host modules are required for dsh-basic adapter');
 
     this.meterFn = createTokenMeter();
@@ -40,18 +41,28 @@ export class DshBasicAdapter extends CompactionAdapter {
 
     this.cordisRoot = new Context();
     const meterFn = this.meterFn;
+    let projFork = null;
+    let prunerFork = null;
+    let basicFork = null;
     const mounting = this.cordisRoot.plugin({
       name: 'acb-dsh-basic',
       async apply(c) {
         c.provide('llm', ctx.llmCtxObj);
         c.provide('sessions', { async flush() {} });
         c.provide('tokenMeter', meterFn);
-        c.plugin(ToolResultPruner, {
+        if (Array.isArray(BasicCompactionEngine.inject) && BasicCompactionEngine.inject.includes('sessionProjections')) {
+          if (SessionProjectionRegistry) {
+            projFork = c.plugin(SessionProjectionRegistry);
+          } else {
+            c.provide('sessionProjections', createCompatSessionProjections());
+          }
+        }
+        prunerFork = c.plugin(ToolResultPruner, {
           thresholdChars: cfg.prunerThresholdChars ?? 8192,
           headChars: cfg.prunerHeadChars ?? 4096,
           tailChars: cfg.prunerTailChars ?? 1024,
         });
-        c.plugin(BasicCompactionEngine, {
+        basicFork = c.plugin(BasicCompactionEngine, {
           auto: false,
           thresholdRatio: ctx.thresholdRatio,
           headroomTokens: budget.effectiveHeadroomTokens,
@@ -63,6 +74,7 @@ export class DshBasicAdapter extends CompactionAdapter {
       },
     });
     await mounting.await();
+    await Promise.all([projFork?.await?.(), prunerFork?.await?.(), basicFork?.await?.()]);
     this.engine = this.cordisRoot.get('compaction');
     assert.ok(this.engine, 'BasicCompactionEngine failed to mount');
 

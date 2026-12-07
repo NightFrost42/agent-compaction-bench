@@ -5,6 +5,7 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createCompatSessionProjections } from '../lib/dsh-session-compat.mjs';
 import {
   CompactionAdapter,
   acquirePluginProcessLock,
@@ -317,10 +318,12 @@ export function resolvePluginEntry(entry, { subpath = null } = {}) {
 
 function createCompatContext({ ctx, meterFn, registeredTools, diagnostics, redact }) {
   const listeners = new Map();
+  const sessionProjections = createCompatSessionProjections();
   const services = new Map([
     ['llm', ctx.llmCtxObj],
     ['tokenMeter', meterFn],
     ['sessions', { async flush() {} }],
+    ['sessionProjections', sessionProjections],
     ['tools', {
       register(spec) {
         if (spec?.name) registeredTools.set(spec.name, spec);
@@ -379,6 +382,7 @@ function createCompatContext({ ctx, meterFn, registeredTools, diagnostics, redac
       error(m) { diagnostics.push('[error] ' + redact(String(m))); },
     },
     sessions: services.get('sessions'),
+    sessionProjections,
     tokenMeter: meterFn,
     llm: ctx.llmCtxObj,
     tools: services.get('tools'),
