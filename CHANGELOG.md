@@ -2,6 +2,16 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.4.2] - 2026-12-07
+
+### Added & Fixed
+- **DSH `0.2.3-alpha.4` & `0.2.2-rc.*` Dual-Compatibility (`lib/dsh-session-compat.mjs`, `lib/config.mjs`, `lib/openai-wire.mjs`, `lib/session-runner.mjs`, `adapters/dsh-basic.mjs`, `adapters/dsh-plugin.mjs`, `test/dsh-session-compat.test.mjs`)**:
+  - Added `hasDshSessionRuntime`, `resolveDshSessionAnchorPkg`, and `loadDshSessionModule` to detect and load `Session`/`SessionStore` from either `@deepseek-ai/dsh-session` (`0.2.2-rc.*`) or `@deepseek-ai/dsh-session-store` (`0.2.3-alpha.4+`).
+  - Added `createInMemorySessionData` and `createDshSession` to support both legacy `Session.create(...)` and `0.2.3-alpha.4` `Session.fromData(data, { mode: 'create' })` with incremental `evaluateState` and stable `readonlyView()`.
+  - Updated `DshBasicAdapter.mount` and `DshPluginAdapter` compat context to support `BasicCompactionEngine` injecting `sessionProjections` (`SessionProjectionRegistry` or lightweight compat fallback) and awaiting child Cordis service initialization (`async [Service.init]()`), plus offline unit regression tests in `test/dsh-session-compat.test.mjs`.
+- **Wire Attempt Timeout & Cross-Platform Test Runner (`lib/openai-wire.mjs`, `scripts/run-tests.mjs`, `package.json`, `test/core-bugfixes.test.mjs`)**: Kept wire timeout timers ref'd during active retry attempts and added cross-platform Node test discovery (`scripts/run-tests.mjs`) for `npm test`.
+- **Fairness & AI-Assisted Disclosure (`README.md`, `README.zh-CN.md`)**: Added and surfaced fairness, impartiality, and AI-assisted development disclosures at the top of both README files.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed
