@@ -2,6 +2,14 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.4.3] - 2026-12-12
+
+### Added & Fixed
+- **DSH `0.3.0-alpha.1` Compatibility (`lib/dsh-session-compat.mjs`, `lib/openai-wire.mjs`, `adapters/dsh-basic.mjs`, `adapters/dsh-plugin.mjs`, `test/dsh-session-compat.test.mjs`)**:
+  - Implemented `getState(key)` and `getStates(keys)` on both writable `SessionData` and `readonlyView` in `createInMemorySessionData()` (supporting incremental `'requestHeader'`, `'requestContext'`, `'toolHistory'`, and custom `registerState(def)` states) and added `createCompatSessionDataService()` for `SessionProjectionRegistry` `sessionData` injection.
+  - Updated `loadHostModules()` and `createOpenAiPiAdapter()` to treat `@deepseek-ai/dsh-llm-pi-ai` as optional and fall back cleanly to `createStandaloneOpenAiAdapter()` when `host.pi` is absent on `0.3.0-alpha.1`.
+  - Preserved full three-version compatibility across DSH `0.2.2-rc.*`, `0.2.3-alpha.4`, and `0.3.0-alpha.1` with `dependencies: {}` zero-dependency invariants intact.
+
 ## [0.4.2] - 2026-12-07
 
 ### Added & Fixed
