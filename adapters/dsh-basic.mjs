@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createCompatSessionProjections } from '../lib/dsh-session-compat.mjs';
+import { createCompatSessionDataService, createCompatSessionProjections } from '../lib/dsh-session-compat.mjs';
 import {
   CompactionAdapter,
   assertThresholdAlignment,
@@ -52,6 +52,9 @@ export class DshBasicAdapter extends CompactionAdapter {
         c.provide('tokenMeter', meterFn);
         if (Array.isArray(BasicCompactionEngine.inject) && BasicCompactionEngine.inject.includes('sessionProjections')) {
           if (SessionProjectionRegistry) {
+            if (Array.isArray(SessionProjectionRegistry.inject) && SessionProjectionRegistry.inject.includes('sessionData')) {
+              c.provide('sessionData', createCompatSessionDataService());
+            }
             projFork = c.plugin(SessionProjectionRegistry);
           } else {
             c.provide('sessionProjections', createCompatSessionProjections());
