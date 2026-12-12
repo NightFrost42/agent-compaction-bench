@@ -2,6 +2,19 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## Unreleased
+
+### 0.7.1 · Trial weighting and quality losses
+
+- Compare equal record, task, benchmark and capability weights on the same scored cohort in JSON, Markdown and HTML. Show rank reversals separately from ties. The historical headline scores, Pareto plots and cost ledger keep their original semantics.
+- Pair exact trials before computing task means in version comparisons, grouped intervals and repeated-run statistics. Keep single-trial regressions visible alongside task-level losses, perfect-to-zero transitions and worst-tail means.
+
+### 0.7.0 · Generalization
+
+- Add read-only `analyze` / `stability` and `compare` reports for task discrimination, grouped uncertainty, ranking sensitivity, version regressions and paired costs. Separate legacy observations from matched controls.
+- Add `audit-dataset`, deterministic `split` and split-aware preflight for cached public tasks. Existing profiles, task pools and default scoring stay unchanged.
+- Add preflight for multiple seeds and repetitions, `series` analysis, and hashes of judge inputs. The new experiment fingerprint separates sampling from runtime, dataset and protocol controls. Earlier runs remain readable. Resume requires a matching runner.
+
 ## [0.6.0] - 2026-12-12
 
 - Reserve estimated cost under a shared lock before every physical request. Reconcile settled attempts by identity, recover crashed workers, report uncertain exposure and count underestimates. The gate remains an estimate.

@@ -22,9 +22,10 @@ import { buildPreflightPlan, formatPreflightPlan } from './lib/preflight.mjs';
 import { selectTaskIds } from './lib/sampling.mjs';
 import { runConcurrentJobs } from './lib/scheduler.mjs';
 import { loadResumeSkipState } from './lib/session-runner.mjs';
-import { assertReadOnlyOutput, assertResumeCompatible, experimentIdentity } from './lib/run-integrity.mjs';
+import { assertReadOnlyOutput, assertResumeCompatible, experimentIdentity, fileDigest } from './lib/run-integrity.mjs';
 import { summarizeResultsDir } from './lib/summarize.mjs';
 import { prepareDatasets } from './scripts/prepare-datasets.mjs';
+import { DATASET_CANDIDATES } from './lib/dataset-paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKERS_DIR = path.join(HERE, 'workers');
@@ -45,20 +46,6 @@ const WORKER_FILE_MAP = {
   B12: 'b12.mjs',
   B13: 'b13.mjs',
   B14: 'b14.mjs',
-};
-
-const DATASET_CANDIDATES = {
-  B01: { files: ['b01_longmemeval.json', 'longmemeval_s_cleaned.json'], idField: 'question_id' },
-  B02: { files: ['b02_complexif.json', 'sorted_dialogue450.json'], idField: 'main_id' },
-  B03: { files: ['b03_compact_bench.json', 'compact_bench_sessions.jsonl', 'compact-bench/e2/sessions.jsonl'], idField: 'sample_id' },
-  B05: { files: ['b05_terminal_bench.json', 'terminal_bench.json'], idField: 'task_id' },
-  B06: { files: ['b06_swebench_verified.json', 'swebench_verified.json'], idField: 'instance_id' },
-  B07: { files: ['b07_multi_swebench_mini.json', 'multi_swebench_mini.json'], idField: 'instance_id' },
-  B08: { files: ['b08_swebench_pro.json', 'swebench_pro.json'], idField: 'instance_id' },
-  B11: { files: ['b11_locomo.json'], idField: 'id' },
-  B12: { files: ['b12_ornn8_rp.json'], idField: 'id' },
-  B13: { files: ['b13_mrcr.json'], idField: 'id' },
-  B14: { files: ['b14_memory_agent_bench.json'], idField: 'id' },
 };
 
 function parseCli(argv = process.argv.slice(2)) {
@@ -101,6 +88,12 @@ Usage:
   node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs replay --from <resultsDir> [--ledger <billing.json>] [--out <outDir>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
+  node cli.mjs analyze|stability --run-dir <dir> [--weights <csv>] [--official-only] [--group-file <split.json>] [--out-dir <dir>]
+  node cli.mjs compare --base-run <dir> --candidate-run <dir> --base-arm <id> --candidate-arm <id> [--margin-pp <n>] [--out-dir <dir>]
+  node cli.mjs series --run-dirs <dir,dir,...> [--out-dir <dir>]
+  node cli.mjs run --sampling random --seeds <csv> --repeats <n> --out-dir <dir> [--environment-file <file>] [--dry-run]
+  node cli.mjs audit-dataset|split [--cache-dir <dir>] [--history-dir <dir>] [--benchmarks <csv>] [--seed <n>] [--out-dir <dir>]
+  node cli.mjs run --split <split.json> --partition development|validation|holdout --benchmarks <csv> [--dry-run]
 
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
@@ -285,17 +278,20 @@ function buildSamplingAndJobs(runConfig, manifest, indexSession) {
   for (const bid of runConfig.benchmarks) {
     datasetFiles[bid] = [];
     const poolIds = readCachedPoolIds(bid, runConfig, manifest, datasetFiles[bid], indexSession);
+    const split = runConfig.splitTasks?.[bid];
     const { taskIds, meta } = selectTaskIds({
       benchId: bid,
       poolIds,
-      mode: runConfig.sampling.mode,
+      mode: split ? 'custom' : runConfig.sampling.mode,
       seed: runConfig.sampling.seed,
       limit: runConfig.sampling.limit,
       benchLimits: runConfig.sampling.benchLimits ?? runConfig.benchLimits ?? null,
-      customTasks: runConfig.sampling.customTasks,
+      customTasks: split?.taskIds ?? runConfig.sampling.customTasks,
       manifest,
       profile: runConfig.profile,
     });
+    if (split) Object.assign(meta, { mode: runConfig.splitIdentity.partition, seed: runConfig.splitIdentity.seed,
+      limit: null, materialGroups: split.materialGroups, sourceSha256: split.sha256 });
     samplingMap[bid] = meta;
     if (runConfig.datasetIndexes[bid]) {
       const ids = taskIds.flatMap(id => parseChainTaskId(id).subTaskIds);
@@ -341,6 +337,12 @@ async function cmdRun(flags) {
   };
   const manifest = loadCuratedManifest();
   const runConfig = resolveBenchmarkConfig(flags, manifest);
+  if (flags['environment-file']) runConfig.environmentSha256 = fileDigest(flags['environment-file']);
+  if (flags.split || flags.partition) {
+    const { attachSplit } = await import('./lib/holdout.mjs');
+    attachSplit(runConfig, flags);
+    console.log('[SPLIT] ' + runConfig.splitIdentity.partition + ' ' + runConfig.splitIdentity.checksum);
+  }
   if (runConfig.models.length === 0) {
     throw new Error('At least one model is required. Pass --model <name> or configure `models` in --config.');
   }
@@ -385,7 +387,7 @@ async function cmdRun(flags) {
     console.log(runConfig.lang === 'zh'
       ? '[DRY-RUN] 预检完成；未执行任何下载或 API 调用。'
       : '[DRY-RUN] Preflight complete; zero files downloaded and zero API calls made.');
-    return;
+    return plan;
   }
 
   if (plan.blockers.length > 0) {
@@ -693,6 +695,10 @@ async function main() {
     printHelp();
     return;
   }
+  if (['analyze', 'stability', 'compare', 'audit-dataset', 'split', 'series'].includes(command)) {
+    const { studyCommand } = await import('./lib/study-cli.mjs');
+    return studyCommand(command, flags);
+  }
   if (command === 'diagnose') {
     if (typeof flags.input !== 'string') throw new Error('diagnose requires --input <file>');
     const { diagnoseTrace } = await import('./lib/trace-diagnostics.mjs');
@@ -757,6 +763,22 @@ async function main() {
     return;
   }
   if (command === 'run') {
+    if (flags.seeds != null || flags.repeats != null) {
+      const { seriesPlan } = await import('./lib/series.mjs');
+      const config = resolveBenchmarkConfig(flags);
+      const series = seriesPlan(config, flags);
+      console.log('[SERIES] ' + series.length + ' runs. USD per run: ' + (series[0]['budget-usd'] ?? 'uncapped'));
+      let blocked = false;
+      for (const cell of series) {
+        console.log('[SERIES] ' + cell['out-dir']);
+        const plan = await cmdRun({ ...cell, 'dry-run': true });
+        blocked ||= plan.blockers.length > 0;
+      }
+      if (flags['dry-run']) return;
+      if (blocked) throw new Error('PREFLIGHT_BLOCKED: check the series plans.');
+      for (const cell of series) await cmdRun(cell);
+      return;
+    }
     await cmdRun(flags);
     return;
   }

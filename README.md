@@ -71,6 +71,11 @@ Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery
 
 ## Report Visualization Highlights
 
+For a read-only review of an existing run, use `node cli.mjs analyze --run-dir <run> --out-dir <outside-runs>`.
+The [generalization guide](GENERALIZATION.md) covers task discrimination, rank changes, paired version comparisons, public material splits, multi-seed repeats and their evidence limits. These diagnostics leave the default suites and leaderboard unchanged.
+
+The 0.7.1 quality tables compare equal record, task, benchmark and capability weights. They flag pair reversals and show the share of paired tasks losing at least 20, 50 or 80 percentage points. `compare` pairs trials before averaging within a task. Spend still counts every attributable attempt.
+
 ### Reading the diagnostics
 
 Review task quality and coverage first, then compression and latency. Cost is reported separately. Markdown, HTML and `summary.json` show paired accuracy differences, sample sizes, whole-task input savings, snapshot reach and P50/P95 latency. Accuracy differences use task counts against completed uncompressed references. The 95% interval uses 2,000 stratified paired bootstrap draws with seed 42. Chains stay intact and B10 trials are grouped by task. Custom leaderboard weights do not affect this diagnostic. Degenerate intervals are omitted. Sampling seeds do not control model output.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { validJudgeResult, invalidJudgeError } from '../lib/dataset-utils.mjs';
-import { timeJudge } from '../lib/episode-telemetry.mjs';
+import { recordJudgeInput, timeJudge } from '../lib/episode-telemetry.mjs';
 import { readIndexedItems } from '../lib/dataset-index.mjs';
 import {
   callModelWithRetry,
@@ -202,6 +202,7 @@ async function invokeLlmJudge({
       },
       { modelSpec: judgeSpec, stripReasoningModels: wire.stripReasoningModels },
     );
+    recordJudgeInput(userPrompt, tokenCap, judgeSpec.reasoningEffort, wire.wireCalls.at(-1)?.modelRouteUsed ?? judgeSpec.model);
     const txt = res.asm.blocks().filter((b) => b.type === 'text').map((b) => b.text).join('');
     return { text: txt, parsed: parseJudgeJson(txt) };
   };

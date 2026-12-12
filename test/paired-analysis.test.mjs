@@ -248,6 +248,10 @@ test('offline report emits switchable arm comparisons, clean official scope, cov
   const data = JSON.parse(fs.readFileSync(result.summaryPath, 'utf8'));
   assert.equal(data.comparisons.m.quality.tasks, 3);
   assert.equal(data.comparisonsOfficialOnly.m.quality.tasks, 2);
+  assert.equal(data.comparisons.m.qualityViews.tasks, 3);
+  assert.equal(data.comparisonsOfficialOnly.m.qualityViews.tasks, 2);
+  assert.equal(data.comparisons.m.qualityViews.views.length, 4);
+  assert.match(fs.readFileSync(result.reportPath, 'utf8'), /严重退化与尾部表现/);
   assert.match(fs.readFileSync(result.reportPath, 'utf8'), /压后累计净节省/);
   const html = fs.readFileSync(result.reportHtmlPath, 'utf8');
   assert.match(html, /comparisonReference/);
@@ -268,6 +272,8 @@ test('offline report emits switchable arm comparisons, clean official scope, cov
   getElementById('bench-data').textContent = scripts[0][1];
   const document = { getElementById, documentElement: {}, addEventListener() {}, querySelectorAll: () => [] };
   vm.runInNewContext(scripts[1][1], { document }, { timeout: 3000 });
+  assert.match(getElementById('comparisonCard').innerHTML, /不同权重下的任务质量/);
+  assert.match(getElementById('comparisonCard').innerHTML, /排名翻转检查/);
   assert.match(getElementById('comparisonCard').innerHTML, /整场净节省 USD · 参照 uncompressed/);
   getElementById('comparisonReference').onchange({ target: { value: 'b' } });
   assert.match(getElementById('comparisonCard').innerHTML, /整场净节省 USD · 参照 b/);
