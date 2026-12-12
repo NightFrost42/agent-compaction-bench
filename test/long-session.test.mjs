@@ -39,6 +39,7 @@ test('lifetime counts completed turns, separates recall from new work and censor
   assert.deepEqual(log[2].points.map(x => x.turn),[1,3,5,10]);
   const result = longSessionDiagnostics([{longSession:log},{wireInterceptMode:true},{status:'completed'}],new Map());
   assert.deepEqual(result.completedIntervals,{n:2,p50:0,p95:3});
+  assert.equal(result.meanIntervalTurns,1.5);
   assert.equal(result.immediate,1);
   assert.equal(result.censored,1);
   assert.equal(result.unobservableTasks,2);

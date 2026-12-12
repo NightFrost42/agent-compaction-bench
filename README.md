@@ -82,6 +82,10 @@ New runs show quality with recall-adjusted compression, headroom on turns 1, 3, 
 
 The 0.7.1 quality tables compare equal record, task, benchmark and capability weights. They flag pair reversals and show the share of paired tasks losing at least 20, 50 or 80 percentage points. `compare` pairs trials before averaging within a task. Spend still counts every attributable attempt.
 
+### Reading the overview
+
+Open `report.html` offline. Start with retention and lost reference points. Select the weakest source to inspect the benchmark rows. The next tables separate compression and latency, spending, and evidence coverage. Hiding arms leaves the original ranks and comparisons intact. For paired version changes, open `comparison.html` from `compare` and select a source or outcome to inspect the underlying records. See [reading the overview and version plots](GENERALIZATION.md#reading-the-overview-and-version-plots).
+
 ### Reading the diagnostics
 
 Review task quality and coverage first, then compression and latency. Cost is reported separately. Markdown, HTML and `summary.json` show paired accuracy differences, sample sizes, whole-task input savings, snapshot reach and P50/P95 latency. Accuracy differences use task counts against completed uncompressed references. The 95% interval uses 2,000 stratified paired bootstrap draws with seed 42. Chains stay intact and B10 trials are grouped by task. Custom leaderboard weights do not affect this diagnostic. Degenerate intervals are omitted. Sampling seeds do not control model output.

@@ -2,6 +2,14 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.9.1] - 2026-12-12
+
+### Report navigation and paired regression review
+
+- Lead with paired quality, points lost, severe regressions and the weakest source. Keep compression, latency, spending and coverage separate. Report the effective evidence in Markdown, offline HTML and JSON without changing the leaderboard.
+- Open the weakest benchmark from the overview. Explore grouped diagnostics, change the reference arm and switch between all tasks and public sources when available.
+- Plot task-weighted version differences by source with an overall paired interval and optional margin. Select a source and outcome to inspect individual records. Suppress deltas for incompatible runs.
+
 ## [0.9.0] - 2026-12-12
 
 ### Long-session diagnostics

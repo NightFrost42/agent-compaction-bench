@@ -6,6 +6,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { loadCuratedManifest } from '../lib/config.mjs';
 import { generateReport } from '../lib/report.mjs';
+import { decisionTables } from '../lib/decision.mjs';
 import { summarizeBenchmarkRecords } from '../lib/summarize.mjs';
 
 function executeReportHtmlScript(html) {
@@ -159,6 +160,44 @@ function buildScenarioReport(outDir, { uncompressedR2ToR6Pct, lang = 'en' }) {
     title: 'Runtime Check Report',
   });
 }
+
+test('decision overview shares denominators across formats and filtering leaves the full ranks intact', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'acb-overview-'));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const result = buildScenarioReport(dir,{uncompressedR2ToR6Pct:70,lang:'zh'});
+  const md = fs.readFileSync(result.reportMdPath,'utf8');
+  const json = JSON.parse(fs.readFileSync(result.summaryJsonPath,'utf8'));
+  const html = executeReportHtmlScript(fs.readFileSync(result.reportHtmlPath,'utf8'));
+  const data = json.comparisons['model-a'].decision;
+  assert.deepEqual(html.data.modelsData['model-a'].all.comparisons.decision,data);
+  assert.deepEqual([data.tasks,data.records,data.groups,data.inferred],[4,4,4,true]);
+  const basic = data.rows.find(r => r.arm === 'dsh-basic');
+  assert.deepEqual([basic.rank,basic.retentionPct,basic.lostReferencePct,basic.severe.n,basic.severe.total],
+    [2,75,25,1,4]);
+  assert.deepEqual(basic.weakest,{benchId:'B01',deltaPp:-50,n:2});
+  assert.equal(basic.compactionUsd,null);
+  assert.equal(basic.usdPerPerfect,.02);
+  assert.equal(basic.pricedCompleted,4);
+  assert.equal(basic.savingsUsd,basic.completedSavingsUsd);
+  const tables = decisionTables(data,false,new Set(['candidate-a']));
+  assert.equal(tables[0].values[0][1],2);
+  assert.ok(!tables[1].columns.includes('Wait P95'));
+  assert.match(tables[1].note,/Wait P95/);
+  assert.equal(data.rows.length,2);
+  assert.equal(html.elements.get('panel-overview').hidden,false);
+  assert.equal(html.elements.get('panel-charts').hidden,true);
+  const content = html.elements.get('decisionHost').innerHTML;
+  assert.match(content,/data-bench="B01"/);
+  assert.match(html.elements.get('comparisonCard').innerHTML,/data-group="quality"/);
+  assert.match(html.elements.get('comparisonCard').innerHTML,/data-group="cost"/);
+  assert.match(content,/2 个题库（公开 2）/);
+  for (const text of [content,md]) {
+    assert.match(text,/原有得分损失/);
+    assert.match(text,/25\.00% \(1\/4\)/);
+    assert.ok(text.indexOf('任务质量') < text.indexOf('压缩效率与速度'));
+    assert.ok(text.indexOf('压缩效率与速度') < text.indexOf('费用与缓存'));
+  }
+});
 
 test('report.html inline script executes cleanly in node:vm and renders all sections for cacheRoutingNoise true & false', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-html-vm-'));

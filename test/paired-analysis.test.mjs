@@ -162,6 +162,11 @@ test('ledger reconciliation charges orphan retries once, keeps judges apart, and
   assert.equal(totals.globalUsd, 1.5);
   assert.equal(totals.duplicateEvents, 1);
   assert.equal(totals.judgeUsd, 0.6);
+  const phaseSpend = e => aggregateBillingEvents(e).byBench.B01.byModel.m.byArm.a.tasks.x.compactionUsd;
+  assert.equal(phaseSpend(events),null);
+  assert.equal(phaseSpend(events.map(e => ({...e,phase:e === first ? 'compaction' : 'after-R1'}))),0.3);
+  assert.equal(phaseSpend(events.map(e => ({...e,phase:'after-R1'}))),0);
+  assert.equal(phaseSpend([{...first,phase:'compaction',usd:null}]),null);
   write(path.join(dir, 'billing-events.jsonl'), events);
   assert.equal(assertBudgetAvailable(dir, { totalUsd: 10 }).globalUsd, 1.5);
   const replay = () => compare(summarizeResultsDir({ resultsDir: dir, billingSummary: { totals },
@@ -250,6 +255,11 @@ test('offline report emits switchable arm comparisons, clean official scope, cov
   assert.equal(data.comparisonsOfficialOnly.m.quality.tasks, 2);
   assert.equal(data.comparisons.m.qualityViews.tasks, 3);
   assert.equal(data.comparisonsOfficialOnly.m.qualityViews.tasks, 2);
+  const all = data.comparisons.m.decision, official = data.comparisonsOfficialOnly.m.decision;
+  assert.deepEqual([all.tasks,all.sources,all.publicSources],[3,2,1]);
+  assert.deepEqual([official.tasks,official.sources,official.publicSources],[2,1,1]);
+  assert.ok(official.rows.every(r => r.weakest.benchId === 'B01'));
+  assert.equal(all.leadingPair.retentionDeltaPp,data.comparisons.m.quality.pairs[0].retentionDeltaPp);
   assert.equal(data.comparisons.m.qualityViews.views.length, 4);
   assert.match(fs.readFileSync(result.reportPath, 'utf8'), /严重退化与尾部表现/);
   assert.match(fs.readFileSync(result.reportPath, 'utf8'), /压后累计净节省/);

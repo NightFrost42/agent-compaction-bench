@@ -1,5 +1,25 @@
 # Testing whether a quality result holds up
 
+## Reading the overview and version plots
+
+```sh
+node cli.mjs report --run-dir <run> --out-dir review/overview --lang zh
+node cli.mjs compare --base-run <base> --candidate-run <candidate> --base-arm <old> --candidate-arm <new> --out-dir review/versions --lang zh
+```
+
+输出目录应与输入归档分开。若两个方案来自同一轮，两个运行目录可以相同。只有预先确定质量容差时才传 `--margin-pp`。
+
+- **任务质量**。保持率沿用对应榜单口径。混编卷只有完整配对后才展示能力等权名次。原有得分损失率为各任务中基线比候选高出的分数之和除以基线总分，先合并同题试次，其他任务上的增益不抵扣。基线总分为零时留空。下降至少 20 个百分点的比例以配对任务数为分母。最弱题库取各库中候选相对未压缩基线准确率差的最小值，显示任务数。下降题库列出准确率降低的题库数与配对题库总数。
+- **样本和不确定性**。按题库归并同源材料和串联任务。分组信息不足时标注“含推断”。素材组数只说明覆盖范围。主榜前两名的保持率差区间沿用主榜配对重采样，覆盖表的准确率差按题次等权，版本图按任务等权并重采样同源素材组。三个区间回答不同问题。权重变化后的名次范围也不同于置信区间。隐藏方案不重算名次。
+- **时间和成本**。平均续航包含零轮再压缩，排除末代截断。每满分任务费用为所有已计价任务费用除以满分任务数，包括失败、重试和可核对的放弃成本。缺题、未决、无法定价或无满分任务时不报该单价。压缩请求费用只在全部任务账本可核对、阶段可识别时列出。含失败净省和双方完成净省各自标出配对覆盖，评委费用另计。计价依赖配置和已有用量，缓存缺报不能证明未命中。
+- **版本回归**。候选减对照，先配对试次再计算同题平均分。整体行黑线为 95% 区间，阴影为预设容差。各题库条形图只表示点估计。点选题库可叠加题次结果和文字筛选。图中的任务数可能小于明细中的题次数。条件不兼容时保留明细并隐藏差值图，条件未核实时只作描述。
+
+The overview in `report.md` and `report.html` uses `summary.json` → `comparisons[model].decision`. A public-only subset, when present, has its own `comparisonsOfficialOnly` entry. The main ranking and static charts retain their original definitions. An active mixed paper uses its separate capability-balanced board only when fully paired. The reference loss rate divides the sum of positive baseline-minus-arm differences by the sum of baseline scores after averaging matched trials. It stays undefined for a zero denominator. The weakest source has the lowest mean accuracy change versus uncompressed. The range of ranks across weighting methods measures sensitivity to weighting.
+
+Source group counts include connected chain components and flag inferred identities. They describe coverage. The top-pair interval uses leaderboard retention, the coverage table uses record-weighted accuracy relative to uncompressed, and the regression plot uses equal task weights with shared sources resampled together. Only the overall regression row has a confidence interval. Each source bar is a point estimate. Select it to inspect the trial records. An incompatible comparison omits the plot. Missing controls limit interpretation to description.
+
+Mean turns include immediate recompactions and omit the unfinished final interval. Spend per perfect task includes attributable failures and retries, excludes judges and requires complete pricing and results. Compression-only spend requires phase attribution and reconciled task ledgers. Both scored and mutually completed savings disclose their own denominators. An unavailable field remains unknown even if every visible arm lacks it.
+
 ## 中文速查
 
 先检查同题任务质量与失败，再看压缩率、前台等待和端到端时间。费用与缓存单列。以下示例只读已有文件或执行预检。`--out-dir` 放在输入目录和 `runs/` 外。离线命令省略输出目录时只打印 JSON。

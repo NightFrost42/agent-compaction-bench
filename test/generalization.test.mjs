@@ -122,6 +122,10 @@ test('matched conditions require a declared margin and interval before engineeri
   assert.equal(m.quality.groups,3);
   assert.equal(m.quality.deltaPp,0.5);
   assert.equal(m.engineering.qualityGate,true);
+  const plot = renderStudy(report).html;
+  assert.match(plot,/Within declared margin/);
+  assert.match(plot,/class="whisker"/);
+  assert.match(plot,/class="tolerance"/);
   assert.equal(m.engineering.firstActionPct.delta.n,3);
   assert.equal(m.engineering.endToEndMs.base.p95,103);
   assert.equal(m.bothTriggered.tasks,3);
@@ -154,6 +158,11 @@ test('identical observed tasks from different paper rounds cannot be paired or p
   assert.equal(report.status,0,report.stderr);
   const summary = JSON.parse(fs.readFileSync(path.join(out,'summary.json'),'utf8'));
   assert.deepEqual(summary.comparisons.model.paperBoard,analysis.models[0].paperBoard);
+  const {decision,paperBoard} = summary.comparisons.model;
+  assert.equal(decision.partition,'development');
+  assert.equal(decision.leadingPair,null);
+  assert.deepEqual(decision.rows.filter(r => r.rank != null).map(r => [r.arm,r.rank,r.retentionPct]),
+    paperBoard.scores.map(r => [r.arm,r.rank,r.retentionPct]));
   assert.equal(summary.runConfig.paperIdentity.checksum,a.config.paperIdentity.checksum);
   assert.match(fs.readFileSync(path.join(out,'report.md'),'utf8'),/滚动卷 #1/);
   assert.match(fs.readFileSync(path.join(out,'report.html'),'utf8'),/paperBoard/);
@@ -171,6 +180,9 @@ test('incompatible, incomplete and legacy evidence cannot pass the quality gate'
   assert.equal(different.compatibility.level,'incompatible');
   assert.equal(different.models[0].engineering,null);
   assert.equal(different.models[0].cost,null);
+  const blocked = renderStudy(different,true);
+  assert.doesNotMatch(blocked.html,/class="plot-row combined"|data-suite="/);
+  assert.match(blocked.md,/对照条件不兼容/);
   assert.ok(different.models[0].cases.every(c => c.deltaPp === null));
   const missing = loadStudy(archive(dir,'missing',(r,i) => { r.skip = i === 0 && r.arm === 'candidate'; }));
   assert.equal(compareStudies(a,missing,pair).compatibility.level,'incompatible');
@@ -183,6 +195,9 @@ test('incompatible, incomplete and legacy evidence cannot pass the quality gate'
   assert.equal(result.compatibility.level,'descriptive-only');
   assert.equal(result.models[0].quality.tasks,3);
   assert.equal(result.models[0].unresolved,1);
+  const view = renderStudy(result);
+  assert.match(view.html,/Descriptive only/);
+  assert.match(view.html,/data-outcome="unresolved"/);
 });
 
 test('new CLI reports protect inputs, escape identifiers, omit bodies and support both output modes', t => {

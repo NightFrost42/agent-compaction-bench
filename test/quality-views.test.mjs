@@ -26,6 +26,15 @@ const mixed = [
 ];
 const view = (data,mode) => data.views.find(v => v.mode === mode);
 
+test('lost reference points cannot be cancelled by improvements or multiplied by repeated trials', () => {
+  const risk = qualityViews(mixed,names).risks;
+  assert.equal(risk[0].lostReferencePct,33.3333);
+  assert.equal(risk[1].lostReferencePct,50);
+  const reversed = qualityViews(mixed.map(r => ({...r,scores:[r.scores[1],r.scores[2]]})),['base','candidate']);
+  assert.equal(reversed.risks[0].lostReferencePct,55);
+  assert.equal(qualityViews(mixed.map(r => ({...r,scores:[0,100]})),['base','candidate']).risks[0].lostReferencePct,null);
+});
+
 test('record, task, benchmark and capability weighting use one paired cohort and identify actual reversals', () => {
   const d = qualityViews(mixed,names);
   assert.deepEqual([d.records,d.tasks,d.repeated],[4,3,1]);
@@ -154,6 +163,12 @@ test('version comparison uses task means for differences and bootstrap and prese
   different.config.samplingMap.B10.seed = 2;
   assert.equal(compareStudies(s,different,{baseArm:'a',candidateArm:'b'}).models[0].qualityViews,null);
   const {md,html} = renderStudy(comparison,true);
+  assert.match(html,/data-suite="B10"/);
+  assert.match(html,/data-outcome="regressed"/);
+  assert.match(html,/同题准确率 -16.67 pp/);
+  assert.match(md,/同题准确率 -16.67 pp/);
+  assert.match(html,/data-cases/);
+  assert.ok(html.indexOf('data-suite="B09"') < html.indexOf('data-suite="B10"'));
   for (const content of [md,html]) {
     assert.match(content,/严重退化与尾部表现/);
     assert.match(content,/任一试次出现退化/);
