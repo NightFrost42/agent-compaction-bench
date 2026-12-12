@@ -74,6 +74,8 @@ Subprocess Isolation · Metrics v2 · 2D ε-Pareto Frontier · KV Cache Recovery
 For a read-only review of an existing run, use `node cli.mjs analyze --run-dir <run> --out-dir <outside-runs>`.
 The [generalization guide](GENERALIZATION.md) covers task discrimination, rank changes, paired version comparisons, public material splits, multi-seed repeats and their evidence limits. These diagnostics leave the default suites and leaderboard unchanged.
 
+Use [mixed papers](GENERALIZATION.md#mixed-papers) for fixed regressions or seeded rolling rounds across cached public sources. Each paper selects one task per material group and keeps native graders. A separate capability-balanced ranking requires full paired coverage.
+
 The 0.7.1 quality tables compare equal record, task, benchmark and capability weights. They flag pair reversals and show the share of paired tasks losing at least 20, 50 or 80 percentage points. `compare` pairs trials before averaging within a task. Spend still counts every attributable attempt.
 
 ### Reading the diagnostics

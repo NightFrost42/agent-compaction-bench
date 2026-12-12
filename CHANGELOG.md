@@ -2,6 +2,14 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.8.0] - 2026-12-12
+
+### Mixed public benchmark papers
+
+- Freeze fixed and rolling papers from existing splits. Balance capabilities and sources, deduplicate shared material, interleave upstream difficulty and input length bands, and disclose exposure, revisits and shortages.
+- Run exact paper selections with the original workers and window profiles. Bind paper identity to resume, paired comparisons and repeats. Reject incomplete papers and rolling holdouts.
+- Show a separate capability-balanced quality ranking and source breakdowns in JSON, Markdown and offline HTML. Keep the existing leaderboard and billing rules.
+
 ## [0.7.1] - 2026-12-12
 
 ### Trial weighting and quality losses

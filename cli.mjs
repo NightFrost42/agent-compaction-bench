@@ -22,7 +22,7 @@ import { buildPreflightPlan, formatPreflightPlan } from './lib/preflight.mjs';
 import { selectTaskIds } from './lib/sampling.mjs';
 import { runConcurrentJobs } from './lib/scheduler.mjs';
 import { loadResumeSkipState } from './lib/session-runner.mjs';
-import { assertReadOnlyOutput, assertResumeCompatible, experimentIdentity, fileDigest } from './lib/run-integrity.mjs';
+import { assertPaperPlan, assertReadOnlyOutput, assertResumeCompatible, experimentIdentity, fileDigest } from './lib/run-integrity.mjs';
 import { summarizeResultsDir } from './lib/summarize.mjs';
 import { prepareDatasets } from './scripts/prepare-datasets.mjs';
 import { DATASET_CANDIDATES } from './lib/dataset-paths.mjs';
@@ -94,6 +94,8 @@ Usage:
   node cli.mjs run --sampling random --seeds <csv> --repeats <n> --out-dir <dir> [--environment-file <file>] [--dry-run]
   node cli.mjs audit-dataset|split [--cache-dir <dir>] [--history-dir <dir>] [--benchmarks <csv>] [--seed <n>] [--out-dir <dir>]
   node cli.mjs run --split <split.json> --partition development|validation|holdout --benchmarks <csv> [--dry-run]
+  node cli.mjs paper --split <split.json> --partition <name> --size <n> [--board fixed|rolling] [--round <n>] [--exclude-paper <fixed.json>] [--seed <n>] [--categories <csv>] [--benchmarks <csv>] [--out-dir <dir>]
+  node cli.mjs run --paper <paper.json> --split <split.json> [--profile <name>] [--dry-run]
 
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
@@ -290,8 +292,10 @@ function buildSamplingAndJobs(runConfig, manifest, indexSession) {
       manifest,
       profile: runConfig.profile,
     });
-    if (split) Object.assign(meta, { mode: runConfig.splitIdentity.partition, seed: runConfig.splitIdentity.seed,
+    if (split) Object.assign(meta, { mode: runConfig.paperIdentity ? 'paper' : runConfig.splitIdentity.partition,
+      seed: runConfig.paperIdentity?.seed ?? runConfig.splitIdentity.seed,
       limit: null, materialGroups: split.materialGroups, sourceSha256: split.sha256 });
+    if (runConfig.paperIdentity) meta.paperChecksum = runConfig.paperIdentity.checksum;
     samplingMap[bid] = meta;
     if (runConfig.datasetIndexes[bid]) {
       const ids = taskIds.flatMap(id => parseChainTaskId(id).subTaskIds);
@@ -324,7 +328,7 @@ function buildSamplingAndJobs(runConfig, manifest, indexSession) {
   return { samplingMap, allJobs, datasetFiles };
 }
 
-async function cmdRun(flags) {
+async function cmdRun(flags, paper = null) {
   const started = performance.now();
   const cpuStart = process.cpuUsage();
   const indexSession = new Map();
@@ -336,12 +340,19 @@ async function cmdRun(flags) {
     lastPhase = now;
   };
   const manifest = loadCuratedManifest();
-  const runConfig = resolveBenchmarkConfig(flags, manifest);
+  const runConfig = resolveBenchmarkConfig(flags, manifest, paper);
   if (flags['environment-file']) runConfig.environmentSha256 = fileDigest(flags['environment-file']);
-  if (flags.split || flags.partition) {
+  if (flags.split || flags.partition || paper) {
     const { attachSplit } = await import('./lib/holdout.mjs');
-    attachSplit(runConfig, flags);
+    attachSplit(runConfig, flags, paper);
     console.log('[SPLIT] ' + runConfig.splitIdentity.partition + ' ' + runConfig.splitIdentity.checksum);
+    if (paper) {
+      const { paperIdentity } = await import('./lib/paper.mjs');
+      runConfig.sampling.mode = 'paper';
+      runConfig.paperIdentity = paperIdentity(paper);
+      console.log('[PAPER] ' + [paper.board, paper.round, paper.size + ' tasks', paper.checksum].filter(Boolean).join(' · '));
+      console.log('[PAPER] ' + paper.coverage.map(c => c.category + '=' + c.selected).join(' · '));
+    }
   }
   if (runConfig.models.length === 0) {
     throw new Error('At least one model is required. Pass --model <name> or configure `models` in --config.');
@@ -593,6 +604,7 @@ function cmdReport(flags) {
   const isReadOnlyRunDir = outDir !== runDir;
   const cfgPath = path.join(runDir, 'resolved-config.json');
   const runConfig = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : null;
+  assertPaperPlan(runConfig);
   const lang = resolveCliLang(flags, runConfig);
   const weights = flags.weights !== undefined
     ? parseWeightsSpec(flags.weights, manifest)
@@ -695,7 +707,7 @@ async function main() {
     printHelp();
     return;
   }
-  if (['analyze', 'stability', 'compare', 'audit-dataset', 'split', 'series'].includes(command)) {
+  if (['analyze', 'stability', 'compare', 'audit-dataset', 'split', 'paper', 'series'].includes(command)) {
     const { studyCommand } = await import('./lib/study-cli.mjs');
     return studyCommand(command, flags);
   }
@@ -763,23 +775,28 @@ async function main() {
     return;
   }
   if (command === 'run') {
+    if (['round','size','board','categories','exclude-paper'].some(k => flags[k] != null)) {
+      throw new Error('PAPER_CONFLICT: freeze the selection with the paper command, then use run --paper.');
+    }
+    const paper = flags.paper == null ? null : (await import('./lib/paper.mjs')).readPaper(flags.paper);
     if (flags.seeds != null || flags.repeats != null) {
       const { seriesPlan } = await import('./lib/series.mjs');
-      const config = resolveBenchmarkConfig(flags);
+      if (paper?.partition === 'holdout') throw new Error('HOLDOUT_REUSE: use development or validation for repeats.');
+      const config = resolveBenchmarkConfig(flags, undefined, paper);
       const series = seriesPlan(config, flags);
       console.log('[SERIES] ' + series.length + ' runs. USD per run: ' + (series[0]['budget-usd'] ?? 'uncapped'));
       let blocked = false;
       for (const cell of series) {
         console.log('[SERIES] ' + cell['out-dir']);
-        const plan = await cmdRun({ ...cell, 'dry-run': true });
+        const plan = await cmdRun({ ...cell, 'dry-run': true }, paper);
         blocked ||= plan.blockers.length > 0;
       }
       if (flags['dry-run']) return;
       if (blocked) throw new Error('PREFLIGHT_BLOCKED: check the series plans.');
-      for (const cell of series) await cmdRun(cell);
+      for (const cell of series) await cmdRun(cell, paper);
       return;
     }
-    await cmdRun(flags);
+    await cmdRun(flags, paper);
     return;
   }
   if (command === 'report') {

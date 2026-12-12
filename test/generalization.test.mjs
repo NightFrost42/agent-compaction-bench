@@ -10,6 +10,7 @@ import { compareStudies } from '../lib/regression.mjs';
 import { analyzeSeries, seriesPlan } from '../lib/series.mjs';
 import { renderStudy } from '../lib/study-report.mjs';
 import { attachSplit, buildSplit } from '../lib/holdout.mjs';
+import { paperPlanFingerprint } from '../lib/run-integrity.mjs';
 import { recordJudgeInput, withEpisodeTiming } from '../lib/episode-telemetry.mjs';
 
 function workspace(t) {
@@ -130,6 +131,36 @@ test('matched conditions require a declared margin and interval before engineeri
   assert.equal(compareStudies(a,b,pair).models[0].engineering.qualityGate,false);
   assert.throws(() => compareStudies(a,b,{ ...pair,marginPp:-2 }),/margin-pp/);
   assert.equal(compareStudies(a,a,{...pair,candidateArm:pair.baseArm,marginPp:5}).models[0].quality.ci95Pp,null);
+});
+
+test('identical observed tasks from different paper rounds cannot be paired or pooled', t => {
+  const dir = workspace(t);
+  const study = round => loadStudy(archive(dir,'paper-' + round,undefined,c => {
+    c.paperIdentity = { checksum: String(round).repeat(64), board:'rolling', round, partition:'development',
+      seed:42, size:4, coverage:[{category:'memory',selected:4}] };
+    c.experimentIdentity.paperPlan = paperPlanFingerprint(c);
+  }));
+  const a = study(1), b = study(2);
+  const result = compareStudies(a,b,pair);
+  assert.ok(result.compatibility.mismatches.includes('paperIdentity'));
+  assert.equal(result.models[0].quality.interpretation,'incompatible');
+  assert.equal(result.models[0].cost,null);
+  assert.throws(() => analyzeSeries([a,b]),/SERIES_MISMATCH/);
+  const analysis = analyzeStudy(a);
+  assert.equal(analysis.models[0].paperBoard.status,'complete');
+  assert.match(renderStudy(analysis,true).html,/滚动卷 #1/);
+  const out = path.join(dir,'review');
+  const report = cli('report','--run-dir',a.root,'--out-dir',out,'--lang','zh');
+  assert.equal(report.status,0,report.stderr);
+  const summary = JSON.parse(fs.readFileSync(path.join(out,'summary.json'),'utf8'));
+  assert.deepEqual(summary.comparisons.model.paperBoard,analysis.models[0].paperBoard);
+  assert.equal(summary.runConfig.paperIdentity.checksum,a.config.paperIdentity.checksum);
+  assert.match(fs.readFileSync(path.join(out,'report.md'),'utf8'),/滚动卷 #1/);
+  assert.match(fs.readFileSync(path.join(out,'report.html'),'utf8'),/paperBoard/);
+  a.config.samplingMap.B11.taskIds.reverse();
+  write(path.join(a.root,'resolved-config.json'),a.config);
+  assert.throws(() => loadStudy(a.root),/PAPER_PLAN_MISMATCH/);
+  assert.match(cli('report','--run-dir',a.root,'--out-dir',out).stderr,/PAPER_PLAN_MISMATCH/);
 });
 
 test('incompatible, incomplete and legacy evidence cannot pass the quality gate', t => {

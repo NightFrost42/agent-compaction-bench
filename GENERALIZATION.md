@@ -21,6 +21,29 @@ node cli.mjs series --run-dirs trials/seed-7/repeat-1,trials/seed-7/repeat-2 --o
 - `--seeds` 控制抽题，`--repeats` 控制独立运行次数。`--budget-usd` 在整组运行间均分。预检不会调用模型。去掉 `--dry-run` 会按常规流程启动实际运行，可能产生费用。
 - 逐题费用含可归属的重试，评委费用归入整场账本。按脚本轮次对齐的回本曲线要求双方都有足够的实报。缺数据展示为横线。旧档的总费用差无法说明缓存贡献。
 
+## 0.8.0 混编卷
+
+同一份卷可以容纳多个公开题库。每道题仍由所属题库的 worker 执行和判分。出卷只选原有任务 ID，保留题库已有的适配规则。固定卷用于同题回归，滚动卷用于检查换题后结论是否稳定。两者都需要先保存上面的 `split.json`。
+
+```sh
+node cli.mjs paper --split review/frozen/split.json --partition development --board fixed --size 25 --seed 42 --out-dir review/fixed --lang zh
+node cli.mjs paper --split review/frozen/split.json --partition development --board rolling --round 1 --size 25 --seed 42 --exclude-paper review/fixed/paper.json --out-dir review/round-1 --lang zh
+node cli.mjs paper --split review/frozen/split.json --partition validation --board rolling --round 1 --size 12 --seed 42 --out-dir review/validation-1 --lang zh
+node cli.mjs run --config bench.config.json --paper review/fixed/paper.json --split review/frozen/split.json --profile full --dry-run
+node cli.mjs run --config bench.config.json --paper review/fixed/paper.json --split review/frozen/split.json --profile long-100k --dry-run
+```
+
+1. 尽量对所有本地公开题库一起做 `split`，然后在 `paper` 步骤用 `--categories memory,precision` 或 `--benchmarks B11,B12,B13,B14` 限定范围。这样才能沿用跨库同源关系。出卷命令只读缓存，省略输出目录或加 `--dry-run` 时仅打印 JSON。输出目录下的 `paper.json` 固定选题，`paper.md` 和 `paper.html` 用于审阅。换卷须另选目录。
+2. 先去掉来源不明的任务。共享同一组素材的多个题库只分配一个位置，优先补给独立素材较少的库。各能力均分题数，同一能力内再由所属题库均分。供给不足时将剩余名额分给还有余量的库。全卷每组只出一道。总量不足会列明缺口，执行时拒绝缺题卷。覆盖表里的 0 表示未测。
+3. 题库内交替选取不同难度和长度档。仅识别 B06 的上游修复耗时档与 B07 的原始难度档，其余为 `unknown`。长度使用题库内候选输入序列化后的 UTF-8 字节数，按相对三分位分档，同长度同档。编程题只看题面，长对话看已有历史，无法推算实际工具链、模型 token 数或压缩触发次数。
+4. 每轮使用相同的分区、范围、排除卷、题数和种子，只递增 `--round`。每库先轮完可用素材组，再轮换组内题号。`visit` 表示按此规则推算的第几次入选。题库较小时，后续轮次仍可能重复原题。固定卷与滚动卷各自抽样。要求素材互斥时使用 `--exclude-paper`，它会排除同一分区内固定卷的全部同源题，可能减少能力覆盖。
+5. `exposure` 标明分区冻结时已见原题、仅见同源素材或未记录曝光。最后一类仅对当时扫描范围有效。开发卷允许已见素材。调参使用验证集，最终留出检验只允许固定卷，禁用滚动与批量复跑。出卷和运行时都检查留出素材的历史曝光。使用自定义历史目录时保持 `--history-dir` 一致。
+6. 执行时 `--paper` 决定题库和题号，`--profile` 决定窗口条件。预检会显示卷号、分区和各能力入选数。不要再传选题参数。由 `init` 生成的默认配置可以直接用。配置内的显式题库清单、任务、限额或非 curated 抽样会触发冲突。只有在移除 `--dry-run` 后才会实际执行，可能产生费用。
+
+**读榜时先看卷号和覆盖。** `summary.json` 的 `comparisons[model].paperBoard` 先合并同题配对试次，再对题库内任务取均分、能力内题库等权、卷内有题的能力等权。按未舍入的任务准确率排名，同时列出同权未压缩基线与保持率。有效失败计零，缺失、无效判分和未完成的基线会影响参评。没有覆盖完整试卷的合格配对时暂停混编排名。`qualityViews.byBenchmark` 和 `byCategory` 保留分库与分能力明细。自定义权重继续用于原主榜，若排除题库导致混编配对不完整则不给整卷名次。压缩、延迟和账本沿用原有口径。
+
+使用 `report --run-dir` 或 `analyze --run-dir` 保留卷号和抽样计划。只有原始结果行时无法认证卷号。`compare` 对不同试卷标记 `incompatible`，`series` 拒绝混合不同卷。换轮后请在每份卷内单独做同题对照。相同卷号仍需核对模型、推理力度、窗口、预算和其他条件。
+
 ## 0.7.1 统计口径
 
 同一题反复运行可以测量波动。多个题号也可能共享同一段素材。**题次、任务、素材组分别计数**。B10 先按完整题号匹配两侧的试次，再合并末尾的 `_tN`。一条 chain 始终作为一个任务。无法配对的记录、无效判分与缺失结果不补零，可计分的实际失败为零。完整计划中缺失的结果影响参评资格。历史档案没有计划时，只能核对已观察到的记录。
@@ -65,6 +88,18 @@ The new run identity includes runner and dataset hashes, model and judge setting
 First-action quality uses B10 reference actions observed after compaction. Depth metrics require matching B04 probe generations at the first action and answer. Engineering measurements use common completions, with both triggers required for compression ratios. The means in this view are arithmetic. Each measure shows its own coverage. Percentiles are nearest ranks. The primary report retains its original aggregation.
 
 Costs use attributable attempts, including failed and retried work when the record or ledger can establish the amount. Unpriced and unreconciled pairs stay outside the priced sum. The full run ledger, when present, includes other arms and judge calls. Savings are reference minus candidate in USD. Read credit is a separate rate-based estimate. The fixed follow-up cohort compares matching scripted turns after the candidate compresses and includes the whole task endpoint. A truncated trace cannot establish sustained payback. A recorded zero is distinct from an unknown amount.
+
+### Mixed papers
+
+The commands in the 0.8.0 section above freeze a fixed regression paper and reproducible rolling papers. Run `split` across all cached public sources first. Then restrict `paper` with `--categories` or `--benchmarks`. A paper lists existing task IDs and keeps each source's native worker, grader and adaptations. It contains no question or answer text. Use `--out-dir` for JSON, Markdown and HTML. A dry run prints JSON only.
+
+Each material group is assigned once, favoring sources with fewer available groups. Seats are shared equally across covered capabilities, then across sources within each capability, up to capacity. A short paper reports its deficit and cannot run. Source-local strata interleave upstream difficulty labels from B06 and B07 with input length tertiles. Missing labels stay unknown. Length uses UTF-8 bytes of serialized input fields, including shared context where available. It cannot predict runtime tool traffic, tokens or compaction.
+
+For a rolling series, keep the pool, filters, exclusions, seed and size unchanged. Advance `--round` from 1. Each source cycles through its material before revisiting groups, then rotates task variants. The visit counter describes scheduled selections. Use `--exclude-paper` to remove all material from a fixed paper in the same split and partition. Check for lost capabilities. Exposure refers to the frozen scan. Only fixed papers may use holdout, and repeat series are blocked for that partition.
+
+Pass both `--paper` and `--split` to `run`. A profile still supplies window settings. Additional sampling controls conflict. The CLI checks source bytes, partition, group membership and holdout history. The paper checksum is part of resume, comparison and series controls. Use `report --run-dir` to retain that identity.
+
+Each model's `comparisons[model].paperBoard` ranks eligible arms by accuracy on the full paired paper. Average paired trials, then tasks within source, sources within capability and covered capabilities equally. A scored failure is zero. Incomplete pair coverage suppresses the mixed rank. The usual leaderboard, optional weights, plots and cost accounting keep their existing definitions. Compare within each paper and window separately.
 
 ### Public splits and exposure
 
