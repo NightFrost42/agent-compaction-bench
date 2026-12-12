@@ -61,6 +61,17 @@ test('prepared envelopes preserve source order, repeated chain members and legac
   assert.deepEqual(readIndexedItems(file, index, ['missing']), []);
 });
 
+test('one preparation session reuses the scan and invalidates a replaced input', t => {
+  const { file, sidecar } = fixture(t, 'b13_mrcr.json', [{ id: 'a' }]);
+  const session = new Map();
+  const index = datasetIndex(file, 'B13', { session });
+  assert.equal(fs.existsSync(sidecar), false);
+  assert.equal(datasetIndex(file, 'B13', { session, persist: true }), index);
+  assert.equal(fs.existsSync(sidecar), true);
+  fs.writeFileSync(file, JSON.stringify([{ id: 'changed' }]));
+  assert.equal(datasetIndex(file, 'B13', { session }).rows[0].id, 'changed');
+});
+
 test('same-size input changes invalidate indexes, verify selected rows and block preflight drift', t => {
   const { file, sidecar } = fixture(t, 'b13_mrcr.json', [{ id: 'a', text: 'old' }]);
   const index = datasetIndex(file, 'B13', { persist: true });

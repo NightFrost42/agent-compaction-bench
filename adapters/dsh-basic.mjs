@@ -113,7 +113,7 @@ export class DshBasicAdapter extends CompactionAdapter {
   async compactIfNeeded(ctx, trigger, signal) {
     if (!this.engine) return { compacted: false, result: null };
     const result = await this.engine.compactIfNeeded(ctx.agentObj(), trigger, signal);
-    return { compacted: Boolean(result), result };
+    return { compacted: result?.compacted ?? Boolean(result), result };
   }
 
   async extractDiagnostics(ctx) {

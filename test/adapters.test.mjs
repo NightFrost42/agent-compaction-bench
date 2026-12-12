@@ -396,6 +396,7 @@ test('Multi-version / multi-plugin dsh-plugin adapter: isolated subprocess loadi
 test('generic-fn DSH-free sliding-window and extraTools run end-to-end without DSH', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-generic-e2e-'));
   const observedPayloads = [];
+  let tryUndeclared = false;
 
   const mockFetch = async (_url, init) => {
     const body = JSON.parse(Buffer.from(init.body).toString('utf8'));
@@ -404,7 +405,7 @@ test('generic-fn DSH-free sliding-window and extraTools run end-to-end without D
     // If custom extraTool `recall_note` is offered and hasn't been called yet on R1, test calling it once
     const hasRecallTool = (body.tools ?? []).some((t) => t.function?.name === 'recall_note');
     const lastRole = body.messages?.at(-1)?.role;
-    if (hasRecallTool && lastRole === 'user' && observedPayloads.length === 2) {
+    if ((hasRecallTool || tryUndeclared) && lastRole === 'user' && observedPayloads.length === 2) {
       const sse =
         `data: ${JSON.stringify({ model: body.model, choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_recall_1', type: 'function', function: { name: 'recall_note', arguments: '{"key":"secret"}' } }] } }] })}\n\n` +
         `data: ${JSON.stringify({ model: body.model, choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 400, completion_tokens: 20 } })}\n\n` +
@@ -537,8 +538,9 @@ test('generic-fn DSH-free sliding-window and extraTools run end-to-end without D
     `);
 
     observedPayloads.length = 0;
-    const rec2 = await runIsolatedArm({
+    const runExtra = noRecall => runIsolatedArm({
       runConfig: {
+        noRecall,
         outDir,
         hostModules: null,
         effectiveWindow: 100000,
@@ -564,8 +566,19 @@ test('generic-fn DSH-free sliding-window and extraTools run end-to-end without D
         };
       },
     });
+    const rec2 = await runExtra(false);
     assert.equal(rec2.status, 'completed', rec2.errorMessage ?? 'failed');
     assert.equal(rec2.passed, 1);
+    assert.equal(rec2.pluginToolsCalled.totalCalls, 1);
+    observedPayloads.length = 0;
+    tryUndeclared = true;
+    const blocked = await runExtra(true);
+    assert.equal(blocked.status, 'completed', blocked.errorMessage);
+    assert.equal(blocked.pluginToolsCalled.totalCalls, 0);
+    assert.equal(blocked.surfaceHealth.toolErrors, 1);
+    assert.equal(blocked.passed, 0);
+    assert.ok(observedPayloads.every(p => !p.tools?.some(t => t.function?.name === 'recall_note')));
+    assert.doesNotMatch(JSON.stringify(observedPayloads), /ARCHIVED_VALUE_secret/);
   } finally {
     if (prevEnv === undefined) delete process.env.ACB_MOCK_API_KEY;
     else process.env.ACB_MOCK_API_KEY = prevEnv;

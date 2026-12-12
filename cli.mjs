@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { aggregateBillingEvents, materializeBilling, readBillingEvents } from './lib/billing.mjs';
+import { aggregateBillingEvents, billingEvents, materializeBilling } from './lib/billing.mjs';
 import {
   BENCHMARKS_ROOT,
   loadCuratedManifest,
@@ -97,6 +97,7 @@ Usage:
   node cli.mjs init [--type dsh-plugin|generic-fn] [--entry <path>] [--no-dsh] [--out-dir <dir>] [--force]
   node cli.mjs prepare [--profile <smoke|core|roleplay|long-100k|quick|b01-b10|b01-b14|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--force] [--cache-dir <dir>]
   node cli.mjs run [options]
+  node cli.mjs diagnose --input <body-free-observations.json>
   node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs replay --from <resultsDir> [--ledger <billing.json>] [--out <outDir>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
@@ -104,6 +105,8 @@ Usage:
 Run Options:
   --config <path>                    JSON config file (see config.example.json & config.arena.example.json)
   --profile <name>                   Preset suite (default: core = P0,B01..B04,B11..B14; long-100k = 100K 6-dim track)
+  --depth-probes                     B04 only. Repeat its original first question at observed depths 1, 3, 5, 10
+  --no-recall                        Disable registered history tools during model turns
   --window-scale <100k>              Override contextWindow/thresholdRatio/retainRatio across all selected benchmarks (100k => 100K/0.80/0.10)
   --benchmarks <csv>                 Override benchmarks (e.g. P0,B01,B11,B13)
   --arms <csv>                       Arm IDs from config or shorthands (default: uncompressed,dsh-basic,sliding-window; supports naive-summary, generic-fn:<path>, dsh-plugin:<path>)
@@ -116,7 +119,7 @@ Run Options:
   --retry-failed                     Re-run deterministic non-transient failures on --resume instead of skipping them
   --lang <en|zh>                     Report output, preflight & default HTML language (default: en)
   --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:30,memory:25,precision:15,instruction:10,fidelity:10,policy:10)
-  --budget-usd <num>                 Stop new requests based on known spend (90% warning / 97.5% stop)
+  --budget-usd <num>                 Reserve each attempt against known and uncertain costs (90% warning / 97.5% stop)
   --enforce-hard-wire-cap            Enforce synthetic 1.8x alignedThresholdTokens context cap on non-uncompressed wire requests
   --no-strict-window                 Disable default strict simulated context window wall (round(threshold / 0.80) * 1.08)
   --dry-run                          Show Storage & API Cost Preflight only and exit (zero downloads, zero API spend)
@@ -152,7 +155,7 @@ Sampling & Datasets:
   --host-modules <dir>               Optional path to DSH node_modules (required only for dsh-basic / dsh-plugin)`);
 }
 
-function readCachedPoolIds(benchId, runConfig, manifest, files) {
+function readCachedPoolIds(benchId, runConfig, manifest, files, indexSession) {
   if (benchId === 'P0') return ['smoke-04'];
   if (benchId === 'B04') return ['cb-session-engine', 'cb-session-storage'];
 
@@ -164,7 +167,7 @@ function readCachedPoolIds(benchId, runConfig, manifest, files) {
         const p = path.join(r, rel);
         if (!fs.existsSync(p)) continue;
         files.push(p);
-        const index = datasetIndex(p, benchId);
+        const index = datasetIndex(p, benchId, { session: indexSession });
         if (index) {
           runConfig.datasetIndexes[benchId] = index;
           return index.rows.map(row => row.id);
@@ -268,20 +271,20 @@ function adaptLedgerToBillingSummary(ledgerPath, fallbackEventsDir = null) {
     }
   }
   if (fallbackEventsDir && fs.existsSync(path.join(fallbackEventsDir, 'billing-events.jsonl'))) {
-    const events = readBillingEvents(fallbackEventsDir);
+    const events = billingEvents(fallbackEventsDir);
     return { totals: aggregateBillingEvents(events) };
   }
   return null;
 }
 
-function buildSamplingAndJobs(runConfig, manifest) {
+function buildSamplingAndJobs(runConfig, manifest, indexSession) {
   runConfig.datasetIndexes = {};
   const samplingMap = {};
   const datasetFiles = {};
   const allJobs = [];
   for (const bid of runConfig.benchmarks) {
     datasetFiles[bid] = [];
-    const poolIds = readCachedPoolIds(bid, runConfig, manifest, datasetFiles[bid]);
+    const poolIds = readCachedPoolIds(bid, runConfig, manifest, datasetFiles[bid], indexSession);
     const { taskIds, meta } = selectTaskIds({
       benchId: bid,
       poolIds,
@@ -326,6 +329,16 @@ function buildSamplingAndJobs(runConfig, manifest) {
 }
 
 async function cmdRun(flags) {
+  const started = performance.now();
+  const cpuStart = process.cpuUsage();
+  const indexSession = new Map();
+  const phases = {};
+  let lastPhase = started;
+  const mark = name => {
+    const now = performance.now();
+    phases[name] = Math.round((now - lastPhase) * 100) / 100;
+    lastPhase = now;
+  };
   const manifest = loadCuratedManifest();
   const runConfig = resolveBenchmarkConfig(flags, manifest);
   if (runConfig.models.length === 0) {
@@ -345,13 +358,14 @@ async function cmdRun(flags) {
       : tryResolveHostModules(runConfig.hostModules);
 
   const preExistingResultsDir = path.join(runConfig.outDir, 'results');
-  let { samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest);
+  let { samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest, indexSession);
   const resume = flags.resume === true || flags.resume === 'true';
   const verifyRun = () => {
     runConfig.experimentIdentity = experimentIdentity(runConfig, samplingMap, datasetFiles);
     assertResumeCompatible(runConfig.outDir, runConfig.experimentIdentity, resume);
   };
-  if (fs.existsSync(runConfig.outDir)) verifyRun();
+  if (fs.existsSync(preExistingResultsDir) || ['billing-events.jsonl', 'budget-inflight.json']
+    .some(file => fs.existsSync(path.join(runConfig.outDir, file)))) verifyRun();
   const { completedKeys, terminalFailKeys, skippedTerminalFailCount } = loadResumeSkipState(
     preExistingResultsDir,
     runConfig.benchmarks,
@@ -364,6 +378,7 @@ async function cmdRun(flags) {
   }
 
   const plan = buildPreflightPlan({ runConfig, manifest, samplingMap, completedKeys, terminalFailKeys });
+  mark('samplingAndPreflightMs');
   console.log(formatPreflightPlan(plan, { lang: runConfig.lang }));
 
   if (dryRun) {
@@ -408,10 +423,13 @@ async function cmdRun(flags) {
       setupPython: plan.needsPython,
       buildB05: plan.missingBenchIds.includes('B05'),
       taskIdsByBench: plan.selectedTaskIdsByBench,
+      indexSession,
     });
-    ({ samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest));
+    ({ samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest, indexSession));
   }
 
+  indexSession.clear();
+  mark('confirmationAndPrepareMs');
   verifyRun();
   fs.mkdirSync(runConfig.outDir, { recursive: true });
   fs.mkdirSync(path.join(runConfig.outDir, 'results'), { recursive: true });
@@ -429,6 +447,8 @@ async function cmdRun(flags) {
     console.log(`  ${bid} (${m.mode}${m.seed ? `, seed=${m.seed}` : ''}): ${m.taskIds.join(', ')}`);
   }
 
+  mark('verificationAndSetupMs');
+  const scheduler = [];
   const runFailures = [];
   if (allJobs.length > 0 && !flags['no-canary']) {
     const firstBench = allJobs[0].benchId;
@@ -444,6 +464,7 @@ async function cmdRun(flags) {
       terminalFailKeys,
     });
     runFailures.push(...(cRes.failures ?? []));
+    scheduler.push({ stage: 'canary', ...cRes.diagnostics });
     if (restJobs.length > 0) {
       const rRes = await runConcurrentJobs({
         runConfig,
@@ -453,17 +474,21 @@ async function cmdRun(flags) {
         terminalFailKeys,
       });
       runFailures.push(...(rRes.failures ?? []));
+      scheduler.push({ stage: 'main', ...rRes.diagnostics });
     }
   } else {
     const rRes = await runConcurrentJobs({ runConfig, configFilePath, jobs: allJobs, completedKeys, terminalFailKeys });
     runFailures.push(...(rRes.failures ?? []));
+    scheduler.push({ stage: 'main', ...rRes.diagnostics });
   }
   if (runFailures.length > 0) {
     console.warn(`[WARN] ${runFailures.length} worker job(s) failed and were excluded from completed results; generating report anyway.`);
   }
 
+  mark('workersAndSchedulingMs');
   const resultsDir = path.join(runConfig.outDir, 'results');
   const billingSummary = materializeBilling(runConfig.outDir, { budget: runConfig.budget });
+  mark('billingMs');
   const armOrder = runConfig.arms.map((a) => a.id);
   const wireInterceptArms = runConfig.arms
     .filter((a) => typeof a === 'object' && (a.config?.wireIntercept || a.config?.wireProxy))
@@ -482,6 +507,7 @@ async function cmdRun(flags) {
     wireInterceptArms,
     officialOnly,
   });
+  mark('summarizeMs');
   const out = generateReport({
     outDir: runConfig.outDir,
     benchmarks,
@@ -493,6 +519,13 @@ async function cmdRun(flags) {
     lang: runConfig.lang,
     weights: runConfig.weights ?? null,
   });
+  mark('reportMs');
+  const cpu = process.cpuUsage(cpuStart);
+  const harness = {
+    version: 1, wallMs: Math.round(performance.now() - started), phases, scheduler,
+    parent: { cpuUserMs: cpu.user / 1000, cpuSystemMs: cpu.system / 1000, peakRssKiB: process.resourceUsage().maxRSS },
+  };
+  atomicWriteFileSync(path.join(runConfig.outDir, 'harness.json'), JSON.stringify(harness, null, 2) + '\n');
   console.log(`[DONE] Summary: ${out.summaryPath} | Report: ${out.reportPath}`);
 }
 
@@ -567,7 +600,7 @@ function cmdReport(flags) {
   const billingSummary = flags.ledger
     ? adaptLedgerToBillingSummary(path.resolve(String(flags.ledger)))
     : !hasEvents ? adaptLedgerToBillingSummary(path.join(runDir, 'billing-summary.json'))
-    : isReadOnlyRunDir ? { totals: aggregateBillingEvents(readBillingEvents(runDir)) }
+    : isReadOnlyRunDir ? { totals: aggregateBillingEvents(billingEvents(runDir)) }
     : materializeBilling(runDir, { budget: runConfig?.budget ?? null });
   const samplingMap = runConfig?.samplingMap ?? {};
   const resultsDir = path.join(runDir, 'results');
@@ -658,6 +691,16 @@ async function main() {
   const { command, flags } = parseCli();
   if (command === 'help' || flags.help || flags.h) {
     printHelp();
+    return;
+  }
+  if (command === 'diagnose') {
+    if (typeof flags.input !== 'string') throw new Error('diagnose requires --input <file>');
+    const { diagnoseTrace } = await import('./lib/trace-diagnostics.mjs');
+    const raw = fs.readFileSync(flags.input, 'utf8');
+    let input;
+    try { input = JSON.parse(raw.replace(/^\uFEFF/, '')); }
+    catch { throw new Error('INVALID_TRACE: invalid JSON'); }
+    console.log(JSON.stringify(diagnoseTrace(input), null, 2));
     return;
   }
   if (command === 'doctor') {

@@ -78,7 +78,14 @@ Review task quality and coverage first, then compression and latency. Cost is re
 - **Coverage** — Scored failures count as zero. Missing rows, budget interruptions, invalid verdicts and malformed records flag partial coverage and suppress ranks. Without a plan, only the observed task union is available.
 - **Depth** — Reaching 1, 3, 5 or 10 snapshots measures coverage. B04 scores probes only when the generation stays constant through the answer. Source evidence tracks literal lines visible initially or recovered through tools. Unverified correct answers and incorrect answers are separate. Generic tool hits remain heuristic.
 - **Usage** — `usageTimeline` groups requests by generation and actual turn, including multiple tool steps. `cacheSegments` tracks cumulative post-compaction spend and recovery to the preceding generation’s last positive ordinary-turn cache rate when available. Equal rates cannot establish prefix identity. Markdown and JSON include ledger coverage. Foreground, pre-probe and end-to-end timings can overlap.
-- **Budget** — Set both input and output prices for each model and judge when using a USD budget. Use explicit zero for free tokens. Unspecified cache rates fall back to the ordinary prompt rate. Dispatch stops at 97.5% of the budget based on known costs. Unreported usage and concurrent requests can exceed the limit. The global ledger includes judges. The leaderboard cost delta uses mutually completed tasks with available measurements.
+- **Budget** — Set input and output prices for each model and judge. Enter zero explicitly for free tokens. Each physical attempt, including a retry, reserves estimated input at the highest applicable input rate plus its output ceiling. The gate checks known charges, uncertainty and live reservations together against 97.5% of the configured budget. Missing usage and interrupted workers leave an estimate under `uncertainUsd`. Actual prices, token counts and traffic outside the harness can still exceed the estimate. Judges enter the global ledger. The leaderboard cost delta uses mutually completed tasks with measured costs.
+
+### Optional diagnostics
+
+- `--benchmarks B04 --depth-probes` repeats the existing first question after observed compactions 1, 3, 5 and 10. All question turns stay out of the continuing history in this mode. The separate table reports reached and measured counts. Extra probes cost tokens and may affect caches. Compare like modes only.
+- `--no-recall` hides and disables registered history tools. Task tools remain available. B10 first-action agreement uses the upstream reference when available. Tool integrity checks observe the projected message history.
+- `node cli.mjs diagnose --input observations.json` reads local body-free measurements and writes aggregate JSON to stdout. See the [observation format and measurement limits](DIAGNOSTICS.md). It never loads a plugin or calls a model.
+- `harness.json` separates parent process CPU and peak RSS, preparation, scheduling, queue delay, worker time, billing and report generation. Per-task records include worker CPU and peak RSS. These process-level measurements include locally loaded adapters.
 
 #### Comparing two arms
 
@@ -403,6 +410,8 @@ runs/run-2026-12-01T12-00-00Z/
 ├── summary.json            # Full machine-readable Metrics v2 + weighting + chart index JSON
 ├── resolved-config.json    # Snapshot of arms, models, limits & weights
 ├── billing-events.jsonl    # Append-only file-locked token/cost telemetry log
+├── budget-inflight.json    # Live reservations when a USD budget is enabled
+├── harness.json            # Resource usage and scheduling of the latest invocation
 ├── results/                # Per-benchmark deduped JSONL records (B01.jsonl ...)
 └── scratch/                # Per-arm isolated DSH_HOME / archive / diagnostics
 ```

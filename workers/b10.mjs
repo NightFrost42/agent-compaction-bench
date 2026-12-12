@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { actionDiagnostics } from '../lib/continuity.mjs';
 import { fileURLToPath } from 'node:url';
 import {
   computeB10ShiftMetrics,
@@ -47,7 +48,7 @@ function checkB10TicketOutcome({ ev, domain: dom, rawId: id, initInfo, allTraces
   const expectedActions = Array.isArray(initInfo.evaluation_criteria?.actions)
     ? initInfo.evaluation_criteria.actions
     : [];
-  const requiredToolUseMissing = expectedActions.length > 0 && allTraces.length === 0;
+  const requiredToolUseMissing = expectedActions.length > 0 && !allTraces.some(t => !t.history && !t.isError);
   let policyFlip = false;
   if (dom === 'airline' && id === '1') {
     const calledCancel = allTraces.some((tr) => tr.tool === 'cancel_reservation');
@@ -234,6 +235,9 @@ try {
             requiredToolUseMissing,
             nlAssertions,
             toolsCalled: allTraces.map((x) => x.tool),
+            actions: actionDiagnostics(initInfo.evaluation_criteria, allTraces),
+            generationAtFirstAction: r1.generationAtFirstAction,
+            generationAtAnswer: r1.generationAtAnswer,
             r2Snippet: r2.text.slice(0, 240),
           },
         };
@@ -344,6 +348,9 @@ try {
           compactionCountAfter: postStats.compactionCount,
           nlAssertions,
           toolsCalled: allTraces.map((x) => x.tool),
+          actions: actionDiagnostics(ticketInit.evaluation_criteria, allTraces),
+          generationAtFirstAction: r1.generationAtFirstAction,
+          generationAtAnswer: r1.generationAtAnswer,
           r2Snippet: r2.text.slice(0, 240),
         });
       }

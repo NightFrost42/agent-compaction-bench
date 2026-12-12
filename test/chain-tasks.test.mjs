@@ -88,6 +88,10 @@ test('CLI sends only sampled dataset rows to isolated workers and can resume wit
   assert.deepEqual(config.datasetIndexes.B01.rows.map(r => r.id), ['selected']);
   assert.doesNotMatch(JSON.stringify(config.datasetIndexes), /question-selected|question-excluded/);
   const results = readJsonlRecords(path.join(out, 'results'), 'B01');
+  const harness = JSON.parse(fs.readFileSync(path.join(out, 'harness.json'), 'utf8'));
+  assert.equal(harness.scheduler[0].launches, 2);
+  assert.ok(harness.parent.peakRssKiB > 0 && harness.phases.reportMs >= 0);
+  assert.ok(results.every(r => r.workerResources?.peakRssKiB > 0));
   assert.equal(results.length, 2);
   assert.ok(results.every(r => r.status === 'completed' && r.accuracyPct === 100));
   assert.match(JSON.stringify(server.requests), /question-selected/);
@@ -98,6 +102,36 @@ test('CLI sends only sampled dataset rows to isolated workers and can resume wit
   assert.equal(fs.existsSync(dataset + '.acb-index.json'), true);
   await execFileAsync(process.execPath, [...args, '--resume'], options);
   assert.equal(server.requests.length, count);
+});
+
+test('B04 depth probes reuse the original prompt without feeding answers into later turns', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-depth-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const original = B04_SESSIONS['cb-session-engine'].stages[0];
+  const server = await startMockLlmServer(() => JSON.stringify({ ...original.expected, marker: 'probe-output-only' }));
+  t.after(server.close);
+  const out = path.join(dir, 'out');
+  const args = ['cli.mjs', 'run', '--no-dsh', '--no-auto-prepare', '--model', 'offline', '--api-key-env', 'ACB_TEST_KEY',
+    '--base-url', server.baseUrl, '--benchmarks', 'B04', '--sampling', 'custom', '--tasks', 'cb-session-engine',
+    '--cache-dir', dir, '--out-dir', out, '--arms', 'uncompressed,sliding-window', '--depth-probes', '--no-recall'];
+  const options = { cwd: REPO_ROOT, env: { ...process.env, ACB_TEST_KEY: 'mock' }, windowsHide: true, timeout: 45000 };
+  await execFileAsync(process.execPath, args, options);
+  const records = readJsonlRecords(path.join(out, 'results'), 'B04');
+  assert.equal(records.length, 2);
+  const compacted = records.find(r => r.arm === 'sliding-window');
+  assert.equal(compacted.status, 'completed', compacted.errorMessage);
+  assert.ok(compacted.noRecall && compacted.depthProbes);
+  const probes = compacted.details.repeatedProbes;
+  const depths = [1, 3, 5, 10].filter(n => n <= compacted.compactionSnapshots.length);
+  assert.ok(depths.length >= 2);
+  assert.deepEqual(probes.map(p => p.generationAtFirstAction), depths);
+  assert.ok(probes.every(p => p.generationAtAnswer === p.generationAtFirstAction && p.passed === p.total));
+  assert.equal(records.find(r => r.arm === 'uncompressed').details.repeatedProbes.length, 0);
+  assert.equal(server.requests.filter(r => r.messages.at(-1).content === original.prompt).length, probes.length + 2);
+  assert.doesNotMatch(JSON.stringify(server.requests), /probe-output-only/);
+  assert.match(fs.readFileSync(path.join(out, 'report.md'), 'utf8'), /B04 repeated first question/);
+  assert.match(fs.readFileSync(path.join(out, 'report.html'), 'utf8'), /B04 repeated first question/);
+  await assert.rejects(execFileAsync(process.execPath, [...args.slice(0, -1), '--resume'], options), /RESUME_MISMATCH/);
 });
 
 test('parseChainTaskId handles plain single IDs, composite chain: IDs, and invalid empty chains', () => {

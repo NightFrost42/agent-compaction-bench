@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { B04_SESSIONS } from '../lib/b04-fixtures.mjs';
 import { sourceEvidence } from '../lib/diagnostics.mjs';
+import { depths, probeFootprint } from '../lib/continuity.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { extractJsonObject, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
@@ -21,11 +22,35 @@ const rec = await runIsolatedArm({
     'You are a senior software engineer working through a continuous multi-stage codebase audit. ' +
     'Retain exact configuration constants, bounds, and error codes across all compaction cycles, ' +
     'and always reply strictly in valid JSON when requested.',
-  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, beforeProbe, wire }) => {
+  episodeFn: async ({ session, runTurn, maybeCompactDuringReplay, beforeProbe, wire, getCompactionStats, mounted }) => {
     let turnNum = 1;
     let totalPassed = 0;
     let totalChecks = 0;
     const cycles = [];
+    const repeatedProbes = [];
+    const probeDepth = async turn => {
+      if (!runConfig.depthProbes || mounted.wireInterceptMode) return;
+      const depth = getCompactionStats().compactionCount;
+      if (!depths.includes(depth) || repeatedProbes.some(p => p.generationAtFirstAction === depth)) return;
+      const first = spec.stages[0];
+      const evidence = sourceEvidence([first], first.expected);
+      await beforeProbe();
+      const start = wire.wireCalls.length;
+      const result = await runTurn({
+        turnNum: turn, userText: first.prompt, phaseName: 'depth-probe',
+        append: false, autoCompactBeforeStep: false, observeEvidence: evidence.observe,
+      });
+      await wire.flushWire();
+      const answer = extractJsonObject(result.text);
+      const keys = Object.keys(first.expected);
+      const correct = keys.map(k => answer?.[k] === first.expected[k]);
+      repeatedProbes.push({
+        turn, generationAtFirstAction: result.generationAtFirstAction, generationAtAnswer: result.generationAtAnswer,
+        correct, passed: correct.filter(Boolean).length, total: keys.length,
+        provenance: evidence.provenance(answer),
+        footprint: probeFootprint(wire.wireCalls.slice(start).filter(c => c.phase === 'depth-probe'), result.toolTraces),
+      });
+    };
 
     for (let sIdx = 0; sIdx < spec.stages.length; sIdx++) {
       const stageStarted = performance.now();
@@ -47,7 +72,8 @@ const rec = await runIsolatedArm({
         assistantText: `Completed source inspection of ${st.files.join(', ')} for Stage ${st.stage} and noted the module parameters.`,
         modelSpec,
       });
-      await maybeCompactDuringReplay?.({ turnNum: sliceTurn });
+      const slice = await maybeCompactDuringReplay?.({ turnNum: sliceTurn });
+      if (slice?.compacted) await probeDepth(sliceTurn);
 
       // Insert 14 strictly unrelated neutral diagnostic turns (> 24,000 tokens, each < 7,600 chars)
       // after reading sourceText so the stage constants move out of retainTokens into compaction territory.
@@ -71,7 +97,8 @@ const rec = await runIsolatedArm({
           assistantText: `Recorded Stage ${st.stage} runtime telemetry batch #${d}; worker pool metrics remain nominal.`,
           modelSpec,
         });
-        await maybeCompactDuringReplay?.({ turnNum: curTurn });
+        const batch = await maybeCompactDuringReplay?.({ turnNum: curTurn });
+        if (batch?.compacted) await probeDepth(curTurn);
       }
 
       await beforeProbe?.();
@@ -82,20 +109,20 @@ const rec = await runIsolatedArm({
         turnNum: turnNum++,
         phaseName: 'after-R1',
         userText: st.prompt,
-        append: true,
+        append: !runConfig.depthProbes,
         maxSteps: 8,
         enableHistoryTools: true,
-        autoCompactBeforeStep: true,
+        autoCompactBeforeStep: !runConfig.depthProbes,
       });
 
       await runTurn({
         turnNum: turnNum++,
         phaseName: 'after-R2',
         userText: `Briefly confirm Stage ${st.stage} verification is complete (1 sentence).`,
-        append: true,
+        append: !runConfig.depthProbes,
         maxSteps: 2,
         enableHistoryTools: true,
-        autoCompactBeforeStep: true,
+        autoCompactBeforeStep: !runConfig.depthProbes,
       });
 
       const obj = extractJsonObject(r1.text);
@@ -117,6 +144,8 @@ const rec = await runIsolatedArm({
         generationAtFirstAction: r1.generationAtFirstAction,
         generationAtAnswer: r1.generationAtAnswer,
         sourceEvidence: r1.generationAtFirstAction == null ? null : evidence.score(obj),
+        provenance: r1.generationAtFirstAction == null ? null : evidence.provenance(obj),
+        footprint: probeFootprint(stageCalls.filter(c => c.phase === 'after-R1'), r1.toolTraces),
         passed: stagePassed,
         total: keys.length,
         compactionSummaryCallsInCycle: compCalls.length,
@@ -134,6 +163,7 @@ const rec = await runIsolatedArm({
       accuracyPct: totalChecks > 0 ? Math.round((totalPassed / totalChecks) * 1000) / 10 : 0,
       details: {
         title: spec.title,
+        ...(runConfig.depthProbes ? { repeatedProbes } : {}),
         cycles,
       },
     };

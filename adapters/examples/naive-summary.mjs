@@ -211,6 +211,7 @@ export async function compact({
     {
       role: 'user',
       content: [{ type: 'text', text: `[Earlier conversation summary]\n${summaryText}` }],
+      source: { kind: 'compaction-summary' },
     },
   ];
   if (retained[0]?.role === 'user') {

@@ -869,7 +869,7 @@ export class DshPluginAdapter extends CompactionAdapter {
       return { compacted: false, result: null };
     }
     const result = await this.engine.compactIfNeeded(ctx.agentObj(), trigger, signal);
-    return { compacted: Boolean(result), result };
+    return { compacted: result?.compacted ?? Boolean(result), result };
   }
 
   async extractDiagnostics(ctx) {

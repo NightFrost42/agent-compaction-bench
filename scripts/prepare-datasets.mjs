@@ -799,6 +799,7 @@ export async function prepareDatasets({
   force = false,
   maxRows = 500,
   taskIdsByBench = null,
+  indexSession = null,
   env = process.env,
   fetchImpl = globalThis.fetch,
   execFn = defaultExec,
@@ -888,7 +889,7 @@ export async function prepareDatasets({
         report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
       }
 
-      const index = fs.existsSync(destPath) ? datasetIndex(destPath, bid, { persist: true }) : null;
+      const index = fs.existsSync(destPath) ? datasetIndex(destPath, bid, { persist: true, session: indexSession }) : null;
       if (index) report.at(-1).indexedRows = index.rows.length;
       if (pullDocker && meta.requiresDocker && fs.existsSync(destPath)) {
         const targetSet = new Set(targetTaskIds.map(String));

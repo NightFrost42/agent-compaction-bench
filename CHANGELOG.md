@@ -2,6 +2,13 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.6.0] - 2026-12-12
+
+- Reserve estimated cost under a shared lock before every physical request. Reconcile settled attempts by identity, recover crashed workers, report uncertain exposure and count underestimates. The gate remains an estimate.
+- Reuse indexes within a single preparation run, stream ledger aggregation, schedule from model and Docker queues, and report parent and worker resources.
+- Reuse the first B04 question at observed depths with optional `--depth-probes`. Track source provenance and input after retrieval. Add `--no-recall`, B10 first-action diagnostics and tool-group checks. History-only calls and tool errors no longer satisfy B10's required business-tool check. Explicit no-op results no longer create phantom generations.
+- Add `diagnose` for offline, body-free host observations. Separate task continuity, window and lifecycle checks, paired cache and prewarm costs, and D4 surfaces. All existing suites and question pools are unchanged. Start a fresh live run after updating the runner.
+
 ## [0.5.1] - 2026-12-12
 
 - Index B01, B06, B07 and B13 by task ID and byte range during preparation. Isolated workers verify selected records against the sampled source. Dry runs and list-only preparation leave the cache unchanged.
