@@ -278,9 +278,9 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
           endToEndWallMs: 30000, // +100% E2E overhead vs uncompressed (15000) -> penalized on Axis 5
           r1: 79,
           r2: 84,
-          // Inject malicious characters in error message on one B10 record to test XML & HTML escaping
+          // Codes remain visible and must be escaped. Raw error bodies stay local.
           status: bid === 'B10' ? 'failed' : 'completed',
-          errorCode: bid === 'B10' ? 'XSS_<Test>' : null,
+          errorCode: bid === 'B10' ? 'XSS_<Test></script><img>' : null,
           errorMessage: bid === 'B10' ? '</script><img src=x onerror=alert(1)> & check' : null,
         }),
         // Add an explicit NO_TRIGGER_DRIFT sample on B09
@@ -415,6 +415,8 @@ test('Items 7-10: Origin taxonomy, Official-Only split, Stress Disclosures, SVGs
     // Verify report.html offline safety, zero CDN, safe </script> escaping, and valid inline JS syntax
     assert.ok(html.includes('id="bench-data"'));
     assert.doesNotMatch(html, /<\/script><img/);
+    assert.doesNotMatch(html, /onerror=alert/);
+    assert.doesNotMatch(md, /onerror=alert/);
     assert.ok(html.includes('\\u003c/script\\u003e'));
     assert.doesNotMatch(html, /https?:\/\//i);
     assert.match(html, /Official-Only \(excl\. P0\/B04\)/);

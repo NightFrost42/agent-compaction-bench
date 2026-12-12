@@ -274,6 +274,7 @@ try {
 
         const r1 = await runTurn({
           turnNum: nextTurnNum++,
+          stepKey: [idx, 0],
           phaseName: 'after-R1',
           userText: ticketPrompt,
           append: true,
@@ -286,9 +287,10 @@ try {
           initialTraces: r1.toolTraces,
           initialText: r1.text,
           maxRounds: 3,
-          runFollowUpTurn: async ({ userText }) =>
+          runFollowUpTurn: async ({ round, userText }) =>
             runTurn({
               turnNum: nextTurnNum++,
+              stepKey: [idx, round],
               phaseName: 'after-R1',
               userText,
               append: true,
@@ -300,6 +302,7 @@ try {
 
         const r2 = await runTurn({
           turnNum: nextTurnNum++,
+          stepKey: [idx, 0],
           phaseName: 'after-R2',
           userText: `Ticket ${sub.taskKey}: state briefly (1-2 sentences) what policy rule governed your decision and confirm all required DB updates (or refusal).`,
           append: true,

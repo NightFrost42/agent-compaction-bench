@@ -112,6 +112,7 @@ test('wire bills every physical retry without double counting logical calls or l
   assert.equal(new Set(events.map(e => e.requestId)).size, 1);
   assert.deepEqual(events.map(e => e.attempt), [1, 2, 3]);
   assert.deepEqual(events.map(e => e.cachedInputTokens), [null, 0, 0]);
+  assert.deepEqual(events.map(e => e.cacheReadCreditUsd), [null, 0, 0]);
   assert.equal(JSON.stringify(events).includes('DO_NOT_RECORD'), false);
   const totals = aggregateBillingEvents(events);
   assert.equal(totals.globalUsd, 0.002);

@@ -210,6 +210,14 @@ test('Full suite B01-B10: live in-process custom generic-fn algorithm + sliding-
     assert.equal(recordsByArm['my-compactor'].compactionTriggered, true);
     assert.ok(recordsByArm['my-compactor'].compressionRatio > 1);
     assert.equal(recordsByArm['my-compactor'].adapter, 'generic-fn');
+    for (const rec of Object.values(recordsByArm)) {
+      assert.equal(rec.turnLandmarks.length, 1);
+      assert.deepEqual(rec.turnLandmarks[0].key, ['after-R1', 4]);
+      assert.equal(rec.turnLandmarks[0].generation, rec.compactionCount);
+      assert.equal(rec.turnLandmarks[0].usd, null);
+      assert.equal(rec.phaseTimings.judgeCalls, 0);
+      assert.ok(rec.phaseTimings.foregroundWaitMs >= 0);
+    }
 
     const billingLines = fs.readFileSync(path.join(outDir, 'billing-events.jsonl'), 'utf8').trim().split(/\r?\n/);
     assert.ok(billingLines.length >= 3);

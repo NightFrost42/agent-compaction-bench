@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { validJudgeResult, invalidJudgeError } from '../lib/dataset-utils.mjs';
+import { timeJudge } from '../lib/episode-telemetry.mjs';
 import {
   callModelWithRetry,
   createOpenAiPiAdapter,
@@ -142,7 +143,11 @@ export function parseJudgeJson(txt) {
 /**
  * Execute an OpenAI-compatible LLM judge call routed through `runConfig.judge`, recording usage & cost in billing.
  */
-export async function runLlmJudge({
+export function runLlmJudge(options) {
+  return timeJudge(jobAttemptId => invokeLlmJudge(options, jobAttemptId));
+}
+
+async function invokeLlmJudge({
   runConfig,
   benchId,
   taskId,
@@ -152,7 +157,7 @@ export async function runLlmJudge({
   expectedItems = null,
   host = null,
   reasoningEffort = null,
-}) {
+}, jobAttemptId) {
   const baseJudgeSpec = runConfig.judge ?? runConfig.models?.[0];
   if (!baseJudgeSpec) throw new Error(`No judge or primary model configured for ${benchId}`);
   const judgeSpec = reasoningEffort ? { ...baseJudgeSpec, reasoningEffort } : baseJudgeSpec;
@@ -164,6 +169,7 @@ export async function runLlmJudge({
     taskId: String(taskId),
     modelSpec: judgeSpec,
     armName: `${armName}:judge`,
+    jobAttemptId,
     apiKey,
     runDir: runConfig.outDir,
     budget: runConfig.budget,

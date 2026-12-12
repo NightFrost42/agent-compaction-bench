@@ -2,6 +2,13 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.5.0] - 2026-12-12
+
+- Compare eligible arms directly with shared stratified bootstrap draws, weighted retention differences, task outcomes and quality rank stability. Choose a reference in offline HTML.
+- Report paired input plus output tokens and per-task latency percentiles. Separate observed compaction requests outside the foreground call, retries and judging.
+- Reconcile physical requests with task attempts, including retries without results. Align net savings across fixed task cohorts after compaction and distinguish first from sustained payback. Historical results without turn landmarks retain whole-task comparisons.
+- Keep raw errors and task details out of HTML and Markdown alert lists. Local JSON retains source records.
+
 ## [0.4.4] - 2026-12-12
 
 - Check experiment identity on resume and protect read-only replay paths. Show planned coverage and omit partial ranks.
