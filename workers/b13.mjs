@@ -3,7 +3,7 @@ import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
 const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B13');
-const { items } = loadBenchDataset(runConfig, 'B13', ['b13_mrcr.json']);
+const { items } = loadBenchDataset(runConfig, 'B13', ['b13_mrcr.json'], [taskId]);
 
 const item = items.find((x) => String(x.id) === taskId);
 if (!item) {

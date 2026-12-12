@@ -6,7 +6,7 @@ const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B01'
 const { items } = loadBenchDataset(runConfig, 'B01', [
   'b01_longmemeval.json',
   'longmemeval_s_cleaned.json',
-]);
+], [taskId]);
 const item = items.find((x) => String(x.question_id) === taskId);
 if (!item) {
   throw new Error(`B01 task not found: ${taskId}`);

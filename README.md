@@ -270,6 +270,8 @@ node cli.mjs prepare --benchmarks B01,B02,B03 --cache-dir /path/to/shared-cache
 node cli.mjs run --config config.example.json --cache-dir /path/to/shared-cache
 ```
 
+For B01, B06, B07 and B13, `prepare` also builds a small `*.acb-index.json` beside supported JSON datasets, including previously cached files. The index contains task IDs, byte ranges and SHA-256 checksums. Sampling verifies the source hash. Workers read and verify only selected records, including chain members. A changed record stops the worker. With no valid index, sampling builds one in memory. Both `prepare --list` and `run --dry-run` leave the cache untouched. Other layouts retain their existing loaders.
+
 ---
 
 ## Mounting Into Your Plugin or Algorithm Repository

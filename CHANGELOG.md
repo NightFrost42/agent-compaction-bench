@@ -2,6 +2,11 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.5.1] - 2026-12-12
+
+- Index B01, B06, B07 and B13 by task ID and byte range during preparation. Isolated workers verify selected records against the sampled source. Dry runs and list-only preparation leave the cache unchanged.
+- This release includes the 0.5.0 diagnostics below. Existing runs can be replayed. Changes to the runner require a fresh experiment for live execution. Budget checks still use reported spend, so simultaneous requests and missing usage can exceed the configured limit.
+
 ## [0.5.0] - 2026-12-12
 
 - Compare eligible arms directly with shared stratified bootstrap draws, weighted retention differences, task outcomes and quality rank stability. Choose a reference in offline HTML.

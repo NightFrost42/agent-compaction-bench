@@ -21,7 +21,7 @@ const { isChain, subTaskIds } = parseChainTaskId(taskId);
 const { items } = loadBenchDataset(runConfig, 'B06', [
   'b06_swebench_verified.json',
   'swebench_verified.json',
-]);
+], subTaskIds);
 
 const subItems = subTaskIds.map((subId) => {
   const found = items.find((x) => String(x.instance_id) === subId);

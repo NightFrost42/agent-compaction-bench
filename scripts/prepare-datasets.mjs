@@ -10,6 +10,7 @@ import {
   resolveB08DockerImage,
 } from '../lib/dataset-utils.mjs';
 import { atomicWriteFileSync } from '../lib/file-lock.mjs';
+import { datasetIndex, readIndexedItems } from '../lib/dataset-index.mjs';
 import { readParquetColumnsFromRemote } from '../lib/parquet-mini.mjs';
 import { sanitizeB05TagFragment } from '../lib/preflight.mjs';
 
@@ -887,13 +888,21 @@ export async function prepareDatasets({
         report.push({ benchId: bid, status: 'downloaded', path: destPath, ...res });
       }
 
+      const index = fs.existsSync(destPath) ? datasetIndex(destPath, bid, { persist: true }) : null;
+      if (index) report.at(-1).indexedRows = index.rows.length;
       if (pullDocker && meta.requiresDocker && fs.existsSync(destPath)) {
-        const raw = JSON.parse(fs.readFileSync(destPath, 'utf8'));
-        const items = Array.isArray(raw) ? raw : raw.items ?? [];
         const targetSet = new Set(targetTaskIds.map(String));
-        const targetItems = targetSet.size > 0
-          ? items.filter((x) => targetSet.has(String(x.task_id ?? x.instance_id)))
-          : items.slice(0, 5);
+        let targetItems;
+        if (index) {
+          const ids = targetSet.size ? [...targetSet] : index.rows.slice(0, 5).map(row => row.id);
+          targetItems = readIndexedItems(destPath, index, ids);
+        } else {
+          const raw = JSON.parse(fs.readFileSync(destPath, 'utf8'));
+          const items = Array.isArray(raw) ? raw : raw.items ?? [];
+          targetItems = targetSet.size > 0
+            ? items.filter((x) => targetSet.has(String(x.task_id ?? x.instance_id)))
+            : items.slice(0, 5);
+        }
         for (const img of collectDockerImages(bid, targetItems)) {
           if (dockerImageExists(img, execFn)) {
             console.log(`[DOCKER CACHED] ${img}`);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { validJudgeResult, invalidJudgeError } from '../lib/dataset-utils.mjs';
 import { timeJudge } from '../lib/episode-telemetry.mjs';
+import { readIndexedItems } from '../lib/dataset-index.mjs';
 import {
   callModelWithRetry,
   createOpenAiPiAdapter,
@@ -60,12 +61,14 @@ export function parseWorkerArgs(benchId, argv = process.argv.slice(2)) {
 /**
  * Load a cached public benchmark dataset from `runConfig.cacheDir` (supports `.json` arrays, `{ items }`, or `.jsonl`).
  */
-export function loadBenchDataset(runConfig, benchId, candidateRelPaths) {
+export function loadBenchDataset(runConfig, benchId, candidateRelPaths, requestedIds = null) {
   const roots = [path.join(runConfig.cacheDir, 'datasets'), runConfig.cacheDir];
   for (const rel of candidateRelPaths) {
     for (const root of roots) {
       const p = path.join(root, rel);
       if (!fs.existsSync(p)) continue;
+      const index = runConfig.datasetIndexes?.[benchId];
+      if (index && requestedIds) return { path: p, items: readIndexedItems(p, index, requestedIds) };
       if (p.endsWith('.jsonl')) {
         const items = [];
         for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {

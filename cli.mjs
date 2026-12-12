@@ -14,6 +14,7 @@ import {
 } from './lib/config.mjs';
 import { formatDoctorReport, runDoctor } from './lib/doctor.mjs';
 import { parseChainTaskId } from './lib/dataset-utils.mjs';
+import { datasetIndex, selectIndexRows } from './lib/dataset-index.mjs';
 import { atomicWriteFileSync } from './lib/file-lock.mjs';
 import { runInit } from './lib/init.mjs';
 import { generateReport } from './lib/report.mjs';
@@ -163,6 +164,11 @@ function readCachedPoolIds(benchId, runConfig, manifest, files) {
         const p = path.join(r, rel);
         if (!fs.existsSync(p)) continue;
         files.push(p);
+        const index = datasetIndex(p, benchId);
+        if (index) {
+          runConfig.datasetIndexes[benchId] = index;
+          return index.rows.map(row => row.id);
+        }
         let items = [];
         if (p.endsWith('.jsonl')) {
           for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
@@ -269,6 +275,7 @@ function adaptLedgerToBillingSummary(ledgerPath, fallbackEventsDir = null) {
 }
 
 function buildSamplingAndJobs(runConfig, manifest) {
+  runConfig.datasetIndexes = {};
   const samplingMap = {};
   const datasetFiles = {};
   const allJobs = [];
@@ -287,6 +294,10 @@ function buildSamplingAndJobs(runConfig, manifest) {
       profile: runConfig.profile,
     });
     samplingMap[bid] = meta;
+    if (runConfig.datasetIndexes[bid]) {
+      const ids = taskIds.flatMap(id => parseChainTaskId(id).subTaskIds);
+      runConfig.datasetIndexes[bid] = selectIndexRows(runConfig.datasetIndexes[bid], ids);
+    }
     const workerPath = path.join(WORKERS_DIR, WORKER_FILE_MAP[bid]);
     const kTrials = Number(manifest.benchmarks[bid]?.kTrials ?? 1);
 

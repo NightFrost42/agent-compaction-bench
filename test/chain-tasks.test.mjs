@@ -67,6 +67,39 @@ function readJsonlRecords(resultsDir, benchId) {
     .map((line) => JSON.parse(line));
 }
 
+test('CLI sends only sampled dataset rows to isolated workers and can resume with a rebuilt index', async t => {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-index-run-'));
+  t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
+  const dataset = path.join(cache, 'datasets', 'b01_longmemeval.json');
+  fs.mkdirSync(path.dirname(dataset));
+  fs.writeFileSync(dataset, JSON.stringify(['excluded', 'selected'].map(id => ({
+    question_id: id, question: 'question-' + id, answer: 'blue', question_date: '2025-01-01',
+    question_type: 'single-session-user', haystack_sessions: [[{ role: 'user', content: 'color is blue' }]],
+  }))));
+  const server = await startMockLlmServer(() => 'blue');
+  t.after(server.close);
+  const out = path.join(cache, 'out');
+  const args = ['cli.mjs', 'run', '--no-dsh', '--no-auto-prepare', '--model', 'offline', '--api-key-env', 'ACB_TEST_KEY',
+    '--base-url', server.baseUrl, '--benchmarks', 'B01', '--sampling', 'custom', '--tasks', 'selected',
+    '--cache-dir', cache, '--out-dir', out, '--arms', 'uncompressed,sliding-window'];
+  const options = { cwd: REPO_ROOT, env: { ...process.env, ACB_TEST_KEY: 'mock' }, windowsHide: true, timeout: 30000 };
+  await execFileAsync(process.execPath, args, options);
+  const config = JSON.parse(fs.readFileSync(path.join(out, 'resolved-config.json'), 'utf8'));
+  assert.deepEqual(config.datasetIndexes.B01.rows.map(r => r.id), ['selected']);
+  assert.doesNotMatch(JSON.stringify(config.datasetIndexes), /question-selected|question-excluded/);
+  const results = readJsonlRecords(path.join(out, 'results'), 'B01');
+  assert.equal(results.length, 2);
+  assert.ok(results.every(r => r.status === 'completed' && r.accuracyPct === 100));
+  assert.match(JSON.stringify(server.requests), /question-selected/);
+  assert.doesNotMatch(JSON.stringify(server.requests), /question-excluded/);
+  assert.equal(fs.existsSync(dataset + '.acb-index.json'), false);
+  const count = server.requests.length;
+  await execFileAsync(process.execPath, ['cli.mjs', 'prepare', '--benchmarks', 'B01', '--cache-dir', cache], options);
+  assert.equal(fs.existsSync(dataset + '.acb-index.json'), true);
+  await execFileAsync(process.execPath, [...args, '--resume'], options);
+  assert.equal(server.requests.length, count);
+});
+
 test('parseChainTaskId handles plain single IDs, composite chain: IDs, and invalid empty chains', () => {
   assert.deepEqual(parseChainTaskId('1'), { isChain: false, subTaskIds: ['1'] });
   assert.deepEqual(parseChainTaskId('conv-26:q0'), { isChain: false, subTaskIds: ['conv-26:q0'] });
