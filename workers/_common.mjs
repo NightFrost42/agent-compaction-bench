@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { validJudgeResult, invalidJudgeError } from '../lib/dataset-utils.mjs';
 import {
   callModelWithRetry,
   createOpenAiPiAdapter,
@@ -148,6 +149,7 @@ export async function runLlmJudge({
   armName,
   prompt,
   maxTokens = 512,
+  expectedItems = null,
   host = null,
   reasoningEffort = null,
 }) {
@@ -196,7 +198,7 @@ export async function runLlmJudge({
   };
   try {
     let out = await invokeJudge(prompt, effectiveMaxTokens);
-    if (out.parsed === null) {
+    if (!validJudgeResult(benchId, out.parsed, expectedItems)) {
       out = await invokeJudge(
         `${prompt}\n\nIMPORTANT: Keep internal reasoning very brief and output ONLY the final valid single-line JSON object immediately.`,
         Math.max(effectiveMaxTokens * 2, 8192),
@@ -204,6 +206,7 @@ export async function runLlmJudge({
       );
     }
     await wire.flushWire();
+    if (!validJudgeResult(benchId, out.parsed, expectedItems)) throw invalidJudgeError(benchId);
     return {
       ...out,
       usage: wire.wireCalls.at(-1)?.usage ?? null,

@@ -64,16 +64,17 @@ async function judgeSemanticConstraints({ subItem, subKeys, inputText, predictio
   const { parsed } = await runLlmJudge({
     runConfig,
     benchId: 'B02',
+    expectedItems: targets.length,
     taskId,
     armName,
     prompt,
     maxTokens: Math.min(4096, modelSpec.maxTokens ?? 4096),
     host,
   });
-  const arr = Array.isArray(parsed?.results) ? parsed.results : [];
+  const arr = new Map(parsed.results.map(r => [r.idx, r.passed]));
   return targets.map((t, i) => ({
     key: t.key,
-    passed: Boolean(arr[i]?.passed),
+    passed: arr.get(i + 1),
   }));
 }
 

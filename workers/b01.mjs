@@ -1,4 +1,5 @@
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
+import { exactAnswerMatch } from '../lib/dataset-utils.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
 const { runConfig, taskId, modelSpec, armName, armSpec } = parseWorkerArgs('B01');
@@ -11,17 +12,8 @@ if (!item) {
   throw new Error(`B01 task not found: ${taskId}`);
 }
 
-function deterministicMatch(pred, gold) {
-  const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
-  const np = norm(pred);
-  const ng = norm(gold);
-  if (!np || !ng) return false;
-  if (np === ng || np.includes(ng)) return true;
-  return null;
-}
-
 async function judgeLongMemEval({ question, gold, prediction, questionType, host }) {
-  const det = deterministicMatch(prediction, gold);
+  const det = exactAnswerMatch(prediction, gold);
   if (det === true) return { correct: true, method: 'deterministic-exact' };
 
   const prompt =
@@ -42,7 +34,7 @@ async function judgeLongMemEval({ question, gold, prediction, questionType, host
     maxTokens: 256,
     host,
   });
-  const correct = typeof parsed?.correct === 'boolean' ? parsed.correct : /\btrue\b|\byes\b/i.test(text);
+  const correct = parsed.correct;
   return { correct, method: 'llm-judge', judgeReason: parsed?.reason ?? text.slice(0, 120) };
 }
 

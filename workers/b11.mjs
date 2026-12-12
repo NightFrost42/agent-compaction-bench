@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import {
   B11_JUDGE_VERSION,
   buildB11JudgePrompt,
+  exactAnswerMatch,
   parseB11JudgeResult,
   parseChainTaskId,
   tokenF1Score,
@@ -105,8 +106,8 @@ async function gradeLoCoMo({ item: qItem, convObj, speakers, prediction, host })
 
   const gold = String(qItem.answer ?? '').trim();
   const f1 = tokenF1Score(pred, gold);
-  if (f1 >= 0.75) {
-    return { correct: true, method: 'deterministic-f1', judgeVersion: B11_JUDGE_VERSION, f1 };
+  if (exactAnswerMatch(pred, gold)) {
+    return { correct: true, method: 'deterministic-exact', judgeVersion: B11_JUDGE_VERSION, f1 };
   }
 
   const { prompt, evidenceMeta } = buildB11JudgePrompt({ item: qItem, convObj, prediction: pred });

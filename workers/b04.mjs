@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { B04_SESSIONS } from '../lib/b04-fixtures.mjs';
+import { sourceEvidence } from '../lib/diagnostics.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { extractJsonObject, parseWorkerArgs, printWorkerSummary } from './_common.mjs';
 
@@ -27,6 +28,8 @@ const rec = await runIsolatedArm({
     const cycles = [];
 
     for (let sIdx = 0; sIdx < spec.stages.length; sIdx++) {
+      const stageStarted = performance.now();
+      const stageStartCalls = wire.wireCalls.length;
       const st = spec.stages[sIdx];
       const codeSnippets = st.sourceText;
 
@@ -73,8 +76,9 @@ const rec = await runIsolatedArm({
 
       await beforeProbe?.();
 
-      const stageStartCalls = wire.wireCalls.length;
+      const evidence = sourceEvidence(spec.stages.slice(0, sIdx + 1), st.expected);
       const r1 = await runTurn({
+        observeEvidence: evidence.observe,
         turnNum: turnNum++,
         phaseName: 'after-R1',
         userText: st.prompt,
@@ -110,6 +114,9 @@ const rec = await runIsolatedArm({
 
       cycles.push({
         cycle: st.stage,
+        generationAtFirstAction: r1.generationAtFirstAction,
+        generationAtAnswer: r1.generationAtAnswer,
+        sourceEvidence: r1.generationAtFirstAction == null ? null : evidence.score(obj),
         passed: stagePassed,
         total: keys.length,
         compactionSummaryCallsInCycle: compCalls.length,
@@ -117,7 +124,7 @@ const rec = await runIsolatedArm({
         compactionWallMs: compCalls.reduce((s, c) => s + (c.ms ?? 0), 0),
         r1CachePct: r1Call?.usage?.cacheHitRate != null ? Math.round(r1Call.usage.cacheHitRate * 10000) / 100 : null,
         r2CachePct: r2Call?.usage?.cacheHitRate != null ? Math.round(r2Call.usage.cacheHitRate * 10000) / 100 : null,
-        wallMs: Math.round(performance.now()),
+        wallMs: Math.round(performance.now() - stageStarted),
       });
     }
 

@@ -5,6 +5,16 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.cache', 'runs', '.local']);
+
+// Respect local exclusions while still scanning tracked files and new files ready for git add.
+function ignoredPaths(rootDir) {
+  if (!fs.existsSync(path.join(rootDir, '.git'))) return new Set();
+  try {
+    const list = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      { cwd: rootDir, encoding: 'utf8', windowsHide: true });
+    return new Set(list.split('\0').filter(Boolean));
+  } catch { return new Set(); }
+}
 const SCAN_EXTS = new Set(['.mjs', '.js', '.cjs', '.json', '.md', '.py', '.sh', '.yml', '.yaml', '.txt', '.svg', '.html']);
 
 const ROOT_IGNORED_FILES = [
@@ -80,12 +90,14 @@ function isRootIgnoredScratchFile(relPosix) {
   return ROOT_IGNORED_FILES.some((re) => re.test(relPosix));
 }
 
-function collectHygieneFiles(dir, rootDir, out = []) {
+function collectHygieneFiles(dir, rootDir, out = [], ignored = ignoredPaths(rootDir)) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
+    const key = path.relative(rootDir, full).replaceAll('\\', '/') + (entry.isDirectory() ? '/' : '');
+    if (ignored.has(key)) continue;
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.venv')) continue;
-      collectHygieneFiles(full, rootDir, out);
+      collectHygieneFiles(full, rootDir, out, ignored);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (!SCAN_EXTS.has(ext)) continue;

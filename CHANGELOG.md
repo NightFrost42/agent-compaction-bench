@@ -2,6 +2,14 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.4.4] - 2026-12-12
+
+- Check experiment identity on resume and protect read-only replay paths. Show planned coverage and omit partial ranks.
+- Validate judge schemas and require exact matches for deterministic shortcuts. These scoring changes can affect judge volume and comparability with older runs.
+- Preserve unknown usage, account for gateway retries and distinguish disjoint cache buckets. Budget checks and scheduler result checks read newly appended data.
+- Add task-paired uncertainty, whole-task input savings, generation diagnostics, B04 source evidence, latency percentiles and post-compaction cost tracking.
+- Existing results remain readable. Start a fresh run for older experiments without fingerprints or after changing a model, window or plugin. A USD budget requires explicit input and output prices for every participating model and judge. Budget stops use reported spend and can overshoot with concurrent requests or missing usage.
+
 ## [0.4.3] - 2026-12-12
 
 ### Added & Fixed

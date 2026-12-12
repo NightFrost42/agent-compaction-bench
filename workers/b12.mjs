@@ -32,6 +32,7 @@ async function gradeOrnn8Companion({ item: qItem, slicedHistory, response, host 
   const { text, parsed } = await runLlmJudge({
     runConfig,
     benchId: 'B12',
+    expectedItems: reqTotal,
     taskId,
     armName,
     prompt,

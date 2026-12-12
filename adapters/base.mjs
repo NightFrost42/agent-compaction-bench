@@ -265,13 +265,18 @@ export function assertThresholdAlignment({
       { code: 'THRESHOLD_ALIGNMENT_ERROR', armId, expectedThresholdTokens, actualThresholdTokens },
     );
   }
-  if (!Number.isFinite(actualRetainTokens) || actualRetainTokens < 0 || actualRetainTokens >= actualThresholdTokens) {
+  if (!Number.isFinite(actualRetainTokens) || actualRetainTokens <= 0 || actualRetainTokens >= actualThresholdTokens) {
     throw Object.assign(
       new Error(
-        `THRESHOLD_ALIGNMENT_ERROR [${armId}]: actualRetainTokens (${actualRetainTokens}) must be >= 0 and < actualThresholdTokens (${actualThresholdTokens})`,
+        `THRESHOLD_ALIGNMENT_ERROR [${armId}]: actualRetainTokens (${actualRetainTokens}) must be > 0 and < actualThresholdTokens (${actualThresholdTokens})`,
       ),
       { code: 'THRESHOLD_ALIGNMENT_ERROR', armId, actualRetainTokens, actualThresholdTokens },
     );
+  }
+  if (!(expectedRetainTokens > 0) || !Number.isFinite(expectedRetainTokens) ||
+      Math.abs(actualRetainTokens - expectedRetainTokens) > expectedRetainTokens * toleranceRatio) {
+    throw Object.assign(new Error(`THRESHOLD_ALIGNMENT_ERROR [${armId}]: retain ${actualRetainTokens} differs from track target ${expectedRetainTokens}`),
+      { code: 'THRESHOLD_ALIGNMENT_ERROR', armId, expectedRetainTokens, actualRetainTokens });
   }
   const relDiff = Math.abs(actualThresholdTokens - expectedThresholdTokens) / Math.max(1, expectedThresholdTokens);
   if (relDiff > toleranceRatio) {

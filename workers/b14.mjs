@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { chunkLongContextToTurns, normalizeMabText, parseChainTaskId } from '../lib/dataset-utils.mjs';
+import { chunkLongContextToTurns, exactAnswerMatch, parseChainTaskId } from '../lib/dataset-utils.mjs';
 import { appendSyntheticTurn, runIsolatedArm } from '../lib/session-runner.mjs';
 import { loadBenchDataset, parseWorkerArgs, printWorkerSummary, runLlmJudge } from './_common.mjs';
 
@@ -21,27 +21,7 @@ const subItems = subTaskIds.map((subId) => {
 });
 
 function matchDeterministicMab(prediction, itemObj) {
-  const normPred = normalizeMabText(prediction);
-  if (!normPred) return false;
-  const golds = (itemObj.answers ?? []).map((a) => normalizeMabText(a)).filter(Boolean);
-  if (golds.length === 0) return false;
-
-  if (itemObj.split === 'Accurate_Retrieval') {
-    // Extract option list inside question to ensure response didn't echo multiple options
-    const optMatch = String(itemObj.question ?? '').match(/\[([^\]]{20,})\]/);
-    if (optMatch) {
-      const rawOpts = optMatch[1].split(/',\s*'|",\s*"/).map((s) => normalizeMabText(s.replace(/^['"]|['"]$/g, '')));
-      const hitOpts = rawOpts.filter((o) => o.length > 8 && normPred.includes(o));
-      if (hitOpts.length > 1) return false;
-    }
-    return golds.some((g) => normPred === g || normPred.includes(g));
-  }
-
-  return golds.some((g) => {
-    if (normPred === g) return true;
-    if (g.length >= 4 && normPred.includes(g)) return true;
-    return false;
-  });
+  return (itemObj.answers ?? []).some(gold => exactAnswerMatch(prediction, gold));
 }
 
 async function gradeMab({ item: qItem, response, host }) {
@@ -67,7 +47,7 @@ async function gradeMab({ item: qItem, response, host }) {
     maxTokens: 3072,
     host,
   });
-  const correct = typeof parsed?.correct === 'boolean' ? parsed.correct : /\btrue\b/i.test(text);
+  const correct = parsed.correct;
   return { correct, method: 'llm-judge', judgeReason: parsed?.reason ?? text.slice(0, 120) };
 }
 
@@ -137,7 +117,7 @@ const rec = await runIsolatedArm({
       const r1UserText =
         subItem.split === 'Conflict_Resolution'
           ? `${docPrefix}Answer the following question using the most up-to-date facts across the memory segments above (later updates override conflicting earlier statements). Provide a concise, direct answer.\n\nQuestion: ${subItem.question}`
-          : `${docPrefix}${String(subItem.question ?? '')}`;
+          : `${docPrefix}${String(subItem.question ?? '')}\n\nReturn only the exact answer text, without an explanation or extra punctuation.`;
 
       const r = await runTurn({
         turnNum: turnNum++,

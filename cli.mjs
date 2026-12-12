@@ -21,6 +21,7 @@ import { buildPreflightPlan, formatPreflightPlan } from './lib/preflight.mjs';
 import { selectTaskIds } from './lib/sampling.mjs';
 import { runConcurrentJobs } from './lib/scheduler.mjs';
 import { loadResumeSkipState } from './lib/session-runner.mjs';
+import { assertReadOnlyOutput, assertResumeCompatible, experimentIdentity } from './lib/run-integrity.mjs';
 import { summarizeResultsDir } from './lib/summarize.mjs';
 import { prepareDatasets } from './scripts/prepare-datasets.mjs';
 
@@ -110,10 +111,11 @@ Run Options:
   --concurrency <1..64>              Controlled parallel workers (default: 2)
   --docker-concurrency <1..16>       Max concurrent Docker containers (default: 4)
   --job-retries <0..5>               Requeue transient upstream job failures to tail (default: 2)
+  --resume                           Resume a matching experiment in --out-dir (new arms allowed)
   --retry-failed                     Re-run deterministic non-transient failures on --resume instead of skipping them
   --lang <en|zh>                     Report output, preflight & default HTML language (default: en)
   --weights <csv>                    Optional scoring weights (e.g. B01:2,B06:3 or coding:30,memory:25,precision:15,instruction:10,fidelity:10,policy:10)
-  --budget-usd <num>                 Optional hard budget cap in USD (90% soft / 97.5% hard stop)
+  --budget-usd <num>                 Stop new requests based on known spend (90% warning / 97.5% stop)
   --enforce-hard-wire-cap            Enforce synthetic 1.8x alignedThresholdTokens context cap on non-uncompressed wire requests
   --no-strict-window                 Disable default strict simulated context window wall (round(threshold / 0.80) * 1.08)
   --dry-run                          Show Storage & API Cost Preflight only and exit (zero downloads, zero API spend)
@@ -149,7 +151,7 @@ Sampling & Datasets:
   --host-modules <dir>               Optional path to DSH node_modules (required only for dsh-basic / dsh-plugin)`);
 }
 
-function readCachedPoolIds(benchId, runConfig, manifest) {
+function readCachedPoolIds(benchId, runConfig, manifest, files) {
   if (benchId === 'P0') return ['smoke-04'];
   if (benchId === 'B04') return ['cb-session-engine', 'cb-session-storage'];
 
@@ -160,6 +162,7 @@ function readCachedPoolIds(benchId, runConfig, manifest) {
       for (const r of roots) {
         const p = path.join(r, rel);
         if (!fs.existsSync(p)) continue;
+        files.push(p);
         let items = [];
         if (p.endsWith('.jsonl')) {
           for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
@@ -179,6 +182,7 @@ function readCachedPoolIds(benchId, runConfig, manifest) {
   const expandedOverrides = profileOverrides.flatMap((id) => parseChainTaskId(id).subTaskIds);
   if (benchId === 'B09') {
     const devListPath = path.join(runConfig.cacheDir, 'datasets', 'b09_appworld', 'data', 'datasets', 'dev.txt');
+    if (fs.existsSync(devListPath)) files.push(devListPath);
     const localIds = fs.existsSync(devListPath)
       ? fs.readFileSync(devListPath, 'utf8').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
       : [];
@@ -190,6 +194,7 @@ function readCachedPoolIds(benchId, runConfig, manifest) {
     for (const dom of ['airline', 'retail']) {
       const p = path.join(tau2DomainsDir, dom, 'tasks.json');
       if (!fs.existsSync(p)) continue;
+      files.push(p);
       try {
         const arr = JSON.parse(fs.readFileSync(p, 'utf8'));
         for (const t of Array.isArray(arr) ? arr : []) {
@@ -265,9 +270,11 @@ function adaptLedgerToBillingSummary(ledgerPath, fallbackEventsDir = null) {
 
 function buildSamplingAndJobs(runConfig, manifest) {
   const samplingMap = {};
+  const datasetFiles = {};
   const allJobs = [];
   for (const bid of runConfig.benchmarks) {
-    const poolIds = readCachedPoolIds(bid, runConfig, manifest);
+    datasetFiles[bid] = [];
+    const poolIds = readCachedPoolIds(bid, runConfig, manifest, datasetFiles[bid]);
     const { taskIds, meta } = selectTaskIds({
       benchId: bid,
       poolIds,
@@ -304,7 +311,7 @@ function buildSamplingAndJobs(runConfig, manifest) {
       }
     }
   }
-  return { samplingMap, allJobs };
+  return { samplingMap, allJobs, datasetFiles };
 }
 
 async function cmdRun(flags) {
@@ -327,6 +334,13 @@ async function cmdRun(flags) {
       : tryResolveHostModules(runConfig.hostModules);
 
   const preExistingResultsDir = path.join(runConfig.outDir, 'results');
+  let { samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest);
+  const resume = flags.resume === true || flags.resume === 'true';
+  const verifyRun = () => {
+    runConfig.experimentIdentity = experimentIdentity(runConfig, samplingMap, datasetFiles);
+    assertResumeCompatible(runConfig.outDir, runConfig.experimentIdentity, resume);
+  };
+  if (fs.existsSync(runConfig.outDir)) verifyRun();
   const { completedKeys, terminalFailKeys, skippedTerminalFailCount } = loadResumeSkipState(
     preExistingResultsDir,
     runConfig.benchmarks,
@@ -338,7 +352,6 @@ async function cmdRun(flags) {
       : `[SKIP TERMINAL-FAIL] --resume skipping ${skippedTerminalFailCount} deterministic non-transient failure(s) (pass --retry-failed to force re-run).`);
   }
 
-  let { samplingMap, allJobs } = buildSamplingAndJobs(runConfig, manifest);
   const plan = buildPreflightPlan({ runConfig, manifest, samplingMap, completedKeys, terminalFailKeys });
   console.log(formatPreflightPlan(plan, { lang: runConfig.lang }));
 
@@ -385,9 +398,10 @@ async function cmdRun(flags) {
       buildB05: plan.missingBenchIds.includes('B05'),
       taskIdsByBench: plan.selectedTaskIdsByBench,
     });
-    ({ samplingMap, allJobs } = buildSamplingAndJobs(runConfig, manifest));
+    ({ samplingMap, allJobs, datasetFiles } = buildSamplingAndJobs(runConfig, manifest));
   }
 
+  verifyRun();
   fs.mkdirSync(runConfig.outDir, { recursive: true });
   fs.mkdirSync(path.join(runConfig.outDir, 'results'), { recursive: true });
   fs.mkdirSync(path.join(runConfig.outDir, 'scratch'), { recursive: true });
@@ -451,6 +465,7 @@ async function cmdRun(flags) {
     samplingMap,
     billingSummary,
     writePerBenchDir: resultsDir,
+    plannedModels: runConfig.models.map(m => m.id),
     armOrder,
     allowedArms: flags['include-extra-arms'] ? null : armOrder,
     wireInterceptArms,
@@ -489,6 +504,7 @@ function cmdReport(flags) {
     const weights = flags.weights !== undefined ? parseWeightsSpec(flags.weights, manifest) : null;
     const resultsDir = path.resolve(String(flags['results-dir']));
     const outDir = path.resolve(String(flags['out-dir'] ?? flags.out ?? path.join(path.dirname(resultsDir), 'report-out')));
+    assertReadOnlyOutput(resultsDir, outDir);
     const ledgerPath = flags.ledger ? path.resolve(String(flags.ledger)) : null;
     const billingSummary = adaptLedgerToBillingSummary(ledgerPath, null);
     // Strict read-only mode on resultsDir: writePerBenchDir MUST remain null
@@ -527,6 +543,7 @@ function cmdReport(flags) {
     throw new Error('report requires either `--results-dir <dir> --out-dir <dir>` or `--run-dir <dir>`');
   }
   const outDir = path.resolve(String(flags['out-dir'] ?? flags.out ?? runDir));
+  assertReadOnlyOutput(path.join(runDir, 'results'), outDir);
   const isReadOnlyRunDir = outDir !== runDir;
   const cfgPath = path.join(runDir, 'resolved-config.json');
   const runConfig = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : null;
@@ -535,12 +552,12 @@ function cmdReport(flags) {
     ? parseWeightsSpec(flags.weights, manifest)
     : (runConfig?.weights ? parseWeightsSpec(runConfig.weights, manifest) : null);
   const noDsh = Boolean(flagNoDsh || runConfig?.noDsh === true);
-  const billingSummary = (!isReadOnlyRunDir && fs.existsSync(path.join(runDir, 'billing-events.jsonl')))
-    ? materializeBilling(runDir, { budget: runConfig?.budget ?? null })
-    : adaptLedgerToBillingSummary(
-        flags.ledger ? path.resolve(String(flags.ledger)) : path.join(runDir, 'billing-summary.json'),
-        fs.existsSync(path.join(runDir, 'billing-events.jsonl')) ? runDir : null,
-      );
+  const hasEvents = fs.existsSync(path.join(runDir, 'billing-events.jsonl'));
+  const billingSummary = flags.ledger
+    ? adaptLedgerToBillingSummary(path.resolve(String(flags.ledger)))
+    : !hasEvents ? adaptLedgerToBillingSummary(path.join(runDir, 'billing-summary.json'))
+    : isReadOnlyRunDir ? { totals: aggregateBillingEvents(readBillingEvents(runDir)) }
+    : materializeBilling(runDir, { budget: runConfig?.budget ?? null });
   const samplingMap = runConfig?.samplingMap ?? {};
   const resultsDir = path.join(runDir, 'results');
   const armOrder = runConfig?.arms?.map((a) => (typeof a === 'string' ? a : a.id)) ?? null;
@@ -553,7 +570,8 @@ function cmdReport(flags) {
     manifest,
     samplingMap,
     billingSummary,
-    writePerBenchDir: isReadOnlyRunDir ? null : resultsDir,
+    writePerBenchDir: null,
+    plannedModels: runConfig?.models?.map(m => m.id).filter(Boolean),
     armOrder,
     allowedArms: includeExtraArms || !armOrder?.length ? null : armOrder,
     wireInterceptArms,
@@ -584,7 +602,8 @@ function cmdReplay(flags) {
   if (!flags.from) {
     throw new Error('replay requires --from <resultsDir>');
   }
-  const outDir = flags.out ? path.resolve(String(flags.out)) : path.join(path.dirname(resultsDir), 'replay-report');
+  const outDir = path.resolve(String(flags.out ?? flags['out-dir'] ?? path.join(path.dirname(resultsDir), 'replay-report')));
+  assertReadOnlyOutput(resultsDir, outDir);
   const ledgerPath = flags.ledger ? path.resolve(String(flags.ledger)) : null;
   const manifest = loadCuratedManifest();
   const billingSummary = adaptLedgerToBillingSummary(ledgerPath, path.dirname(resultsDir));
