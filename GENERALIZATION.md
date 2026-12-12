@@ -117,13 +117,63 @@ A run matrix validates each cell before dispatch. Repetitions get separate direc
 
 `series` consumes separate runs with matching component and arm hashes. It rejects repeated attempt IDs, inconsistent routes, missing evidence and conflicting plans for one seed. It reports per-run means and, for each task, the mean, range and sample standard deviation over observed repeats. The overall task mean gives each distinct task equal weight. Repeated judge inputs require an identical digest of the full prompt sequence, cap, effort and route. Differences in final scores within those groups flag potential judge instability. A historical answer snippet is insufficient. No rejudging occurs.
 
-## External sources to evaluate separately
+## 外部题库接入审计 / External source review
 
-These are candidates for a later adapter review. No new benchmark IDs, fixtures or run defaults are introduced.
+`audit-source` 单独核对公开原件。`--list` 列出锁定的版本、文件名、下载链接、字节数与 SHA-256。将原件按清单的相对路径放到各自目录即可。命令本身只读本地文件，不安装依赖、下载题目或请求模型。源文件有缺失、版本不一致或校验失败时停止。审计结果不能传给 `run --paper`。
+
+```sh
+node cli.mjs audit-source --list
+node cli.mjs audit-source --source contextbench --source-dir inputs/contextbench --out-dir review/contextbench --lang zh
+node cli.mjs audit-source --source longbench-v2 --source-dir inputs/longbench-v2 --out-dir review/longbench-v2 --lang zh
+```
+
+每个来源使用单独的输出目录，生成 `source-audit.json`、`source-audit.md` 和 `source-audit.html`。JSON 只含任务编号、标签、计数、摘要指纹和来源信息。没有题面、操作正文、选项或答案。省略 `--out-dir` 或添加 `--dry-run` 时只打印 JSON。
+
+- [ContextBench v0.1](https://huggingface.co/datasets/context-language-model/ContextBench/tree/de5f575587888c341de301a28d3311ba7ad4770d) 使用 `data/` 下四份 Parquet。此项需要提供 `node:zlib.zstdDecompressSync` 的 Node 运行时。逐条验证操作索引和数量，跳过答案列。各题型内检查相同首段、相同完整流以及跨种子共用的操作正文。按题型和种子分组只是保守的来源线索。累计输入超过可用量或完整窗口无法证明压缩实际触发。正式判分还需要[对应版本的宿主验证器和逐轮快照](https://github.com/RulinShao/ContextBench/tree/a92c98c037bc2fff678cad10015baccc3858cc49)。
+- [LongBench v2](https://huggingface.co/datasets/zai-org/LongBench-v2/tree/2b48e494f2c7a2f0af81aae178e05c7e1dde0fe9) 使用原始 `data.json`。按记录读取并核对四选一结构，分别统计上下文原样去重和空白归一化去重。实际模型 token 数、文档局部重叠与压缩后行动能力仍需另外核实。
+
+Run `audit-source --list` to obtain the pinned public file URLs and hashes. Supply each snapshot locally with its original relative filenames. Use a separate output directory per source. The offline review verifies all files before decoding, exports metadata and digests only, and adds no runnable benchmarks or scores. ContextBench Parquet requires a Node runtime with native Zstandard decompression. Its pressure counters compare cumulative upstream input with the usable and total windows. Actual triggers and official scores need host evidence. The LongBench v2 scan counts identical contexts before and after whitespace normalization. It cannot detect all shared excerpts.
+
+### 可选执行与混编 / Optional execution and mixed papers
+
+审计和运行分开。`prepare-source` 从 `<cache>/<source>` 只读锁定原件，在 `<cache>/datasets` 写入可复算的元数据索引。文件和索引都需要通过 SHA-256 校验。已有索引不一致时保留原文件并停止。B15、B16 仅在显式选题或选卷时运行，默认 `full` 和 `long-100k` 以及自动下载范围保持不变。下面的示例只预检开发卷。
+
+```sh
+node cli.mjs prepare-source --source contextbench --cache-dir inputs
+node cli.mjs prepare-source --source longbench-v2 --cache-dir inputs
+node cli.mjs split --cache-dir inputs --benchmarks B15,B16 --out-dir review/split
+node cli.mjs paper --cache-dir inputs --split review/split/split.json --partition development --size 16 --out-dir review/fixed
+node cli.mjs paper --cache-dir inputs --split review/split/split.json --partition development --size 16 --board rolling --round 1 --exclude-paper review/fixed/paper.json --out-dir review/rolling
+node cli.mjs run --cache-dir inputs --paper review/fixed/paper.json --split review/split/split.json --no-dsh --model offline-plan --dry-run
+```
+
+**数据隔离**　B15 以同题型同种子、相同首段正文或相同完整流的传递闭包为组。其余位置的短公共指令可能跨组，在 `audit-source` 披露。B16 按空白归一化后的整篇文档分组，同时选择 B14 时还比较 B14 原文。局部引用、近义改写和未登记的外部曝光仍可能重叠。正式比较请固定同一个 split 和历史目录。单独传 `--sampling custom --tasks` 或 `--sampling random --limit` 只用于探索，不提供留出隔离。
+
+**分层与权重**　先分配能力，再分配来源。B15 归入 fidelity，按上游题型、级别和累计操作 token 分层，分界是 30720 和 32768。B16 归入 precision，沿用上游难度与长度标签，记录领域。每卷每组最多一题。轮换卷可排除固定卷整组。默认统计仍按题数加权，跨来源还要看各来源单列结果。长文选择正确不能单独证明任务连续性。
+
+**B15 环境**　将[验证器仓库](https://github.com/RulinShao/ContextBench/tree/a92c98c037bc2fff678cad10015baccc3858cc49)检出到 `inputs/verifier`，使用提交 `a92c98c037bc2fff678cad10015baccc3858cc49`。将[词表](https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken)保存为 `inputs/o200k_base.tiktoken`。在受信任的独立 Python 环境中安装 `tiktoken`（离线回归使用 0.14.0），用 `ACB_CONTEXTBENCH_PYTHON` 指向解释器，默认 `python`。仅审计、建索引或生成卷无需 Python。预检会校验上游 Python 源码、四份指令模板及词表，记录版本，禁止分词器联网和近似降级。
+
+**B15 执行**　按原始顺序逐条投递，用上游 reply 协议处理推进、提前提交及重试。上限是操作数加 8 个回合。宿主记录最终聊天请求中的 messages 和该轮回答后的上下文，调用上游 `harbor_rewards(mode="harness")`，要求已关闭清单、快照来源、准确复算和预算校验。每步保存操作序号、压缩代次和 token 计数。正文快照在独立临时目录，判分后清理，结果只存证据摘要，无法据此重判。自定义插件必须受信任，进程隔离不提供恶意代码沙箱。适配使用聊天接口，不能宣称 Harbor 官方认证。上游窗口 32768、预留 2048。`--window-scale 100k` 为适配对照。超出可用量的请求在发送前拦截，拒发内容不参加判分。超窗或推进耗尽计失败零分，保留 `verifierReward` 供诊断。验证器无效时列为未决。
+
+压缩前后分别记录可见消息数、仍以原文存在的操作数和当前操作是否完整可见。线上请求另记独立的 `sentFrames`。原文消失时，摘要仍可能保留语义，不能仅凭计数判定遗忘。自选或随机抽样也按完整索引回溯同源组，在报告里按组重采样。验证与记录开销计入端到端耗时。
+
+**B16 执行**　`--document-mode replay`（默认）将原文按 8192 个 UTF-16 码元分段，避开代理对，不加虚构问答。按压力触发回放压缩，最后呈现原题与原顺序四个选项。`--document-mode native` 将全文和题目整段直送，关闭主动回放和工具。两者同样检查实际发出前的请求估算量，无静默截头尾。native 描述投递方式，窗口由工况和模型配置共同决定。默认工况 32768，可叠加 `--window-scale 100k`。B16 回复预留最多 2048。按唯一字母精确判分，接受括号、简单英文答案前缀和加粗，冲突、空白或夹带解释的回答计零。两套题均无额外模型评委。
+
+**结果解释**　`summary.json` 的 `comparisons[modelId].externalCoverage`、Markdown 和 HTML 区分完成、失败、未决、触发、未触发、未知和超窗。只看触发子集时各臂分母可能不同。B15 以 o200k 复算快照，B16 使用请求估算，供应商用量另看账本。预检的 B15 假设完整历史线性增长，每轮增加 32 输出 token 和每次 1024 固定开销。B16 按每 3 字节一个 token、512 固定开销和 16 输出估算。实际压缩、工具、缓存、重试和提前中止会改变费用。
+
+Use the local cache layout above and add `B15,B16` explicitly when freezing a split. Indexing and paper construction need no model or Python. B15 execution requires the pinned verifier under `verifier/`, the verified vocabulary and a trusted Python with tiktoken. It grades private host snapshots and reports early stops separately. B16 scores one unambiguous option with no judge. Choose chunked replay or direct whole-document delivery. Both are ACB adaptations. Compare within one protocol, model, budget and split. Set `ACB_EXTERNAL_TEST_CACHE` to a prepared root and run `node --test test/external-sources.test.mjs` for the optional loopback regression on original development IDs. The responder returns constants. Its numbers cannot establish model quality, provider usage, cache hits or latency.
+
+### ToolSandbox 接入评估 / ToolSandbox feasibility
+
+[上游执行说明](https://github.com/apple-aiml-research/ToolSandbox/blob/c8571d7854316d2e1c5f288e59fe1e34e53f6dd1/README.md)支持人工用户和模型模拟用户，搜索工具另需 RapidAPI。[场景生成](https://github.com/apple-aiml-research/ToolSandbox/blob/c8571d7854316d2e1c5f288e59fe1e34e53f6dd1/tool_sandbox/scenarios/__init__.py)包含同一场景的工具增强变体。[上游判分](https://github.com/apple-aiml-research/ToolSandbox/blob/c8571d7854316d2e1c5f288e59fe1e34e53f6dd1/tool_sandbox/common/evaluation.py)综合里程碑与禁区命中，命中禁区会清零。它适合观察状态变更、重复写入和隐式前置条件。只放聊天记录会丢失数据库状态与依赖证据。
+
+本轮只做接入评估。建议保留独立 Python 环境和上游状态判分，限制到能离线重置的本地工具，同一基础场景及其增强变体共用素材组。固定起始数据库、时间和用户侧策略，每臂独立重置，用户模拟费用单列。先验证状态复现与网络隔离，再考虑进入独立诊断。未引入题目或依赖。[许可](https://github.com/apple-aiml-research/ToolSandbox/blob/c8571d7854316d2e1c5f288e59fe1e34e53f6dd1/LICENSE)要求完整原样再分发时保留通知、许可和免责声明，并限制使用名称背书。
+
+### Source selection rationale
 
 | Priority | Upstream | Value for compaction | Integration constraint |
 | --- | --- | --- | --- |
-| 1 | [ContextBench](https://github.com/RulinShao/ContextBench) | 256 tasks with streamed state changes. Inspect what remains available after each update. | Pin the revision. The original and v0.1 graders differ. Keep snapshot, trajectory and final-report grading separate using `graded_from`. |
+| 1 | [ContextBench](https://github.com/RulinShao/ContextBench) | 256 tasks with streamed state changes. Inspect what remains available after each update. | Use the v0.1 host verifier and snapshot recorder. Trajectories or final reports alone are insufficient for v0.1. |
 | 2 | [LongBench v2](https://huggingface.co/datasets/zai-org/LongBench-v2) | 503 multiple-choice tasks, including long dialogue and code repositories. Deterministic answer checks can complement judge-heavy suites. | Upstream lengths are in words. Measure actual tokens and triggers per model. Static QA supplies limited evidence about actions. |
 | 3 | [ToolSandbox](https://github.com/apple-aiml-research/ToolSandbox) | Stateful tools and implicit dependencies can expose duplicate work and invalid follow-up actions. | Inspect [license terms](https://github.com/apple-aiml-research/ToolSandbox/blob/main/LICENSE) and isolate local scenarios. Some search tools require an external API. |
 | Research | [NoLiMa](https://github.com/adobe-research/NoLiMa) | Tests retrieval when question and evidence share few literal cues. | The repository restricts commercial use of evaluation code and needles. Check haystack terms separately. |

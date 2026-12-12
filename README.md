@@ -76,6 +76,8 @@ The [generalization guide](GENERALIZATION.md) covers task discrimination, rank c
 
 Use [mixed papers](GENERALIZATION.md#mixed-papers) for fixed regressions or seeded rolling rounds across cached public sources. Each paper selects one task per material group and keeps native graders. A separate capability-balanced ranking requires full paired coverage.
 
+Use `audit-source --list` to locate pinned snapshots and [prepare the optional sources](GENERALIZATION.md) with `prepare-source`. Select B15 (ContextBench v0.1 streams) and B16 (LongBench v2 multiple choice) explicitly for mixed papers. Reports separate triggers, overflows and grading evidence. Default suites stay unchanged. Scores describe local adaptations.
+
 The 0.7.1 quality tables compare equal record, task, benchmark and capability weights. They flag pair reversals and show the share of paired tasks losing at least 20, 50 or 80 percentage points. `compare` pairs trials before averaging within a task. Spend still counts every attributable attempt.
 
 ### Reading the diagnostics

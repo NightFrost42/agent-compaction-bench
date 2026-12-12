@@ -2,6 +2,15 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.8.1] - 2026-12-12
+
+### Optional public benchmarks and verified grading
+
+- Add `audit-source` for pinned ContextBench v0.1 and LongBench v2 files. Check stream order, pressure and shared material without running agents, exporting source text or changing the leaderboard.
+- Add optional B15 and B16 workers, verified local indexing, material-aware splits and stratified fixed and rolling papers. Default suites and automatic downloads stay unchanged.
+- Verify ContextBench host snapshots with the pinned upstream v0.1 grader and offline o200k tokenizer. Keep blocked input out of the graded context. Report early failures separately from the raw verifier reward.
+- Support whole-document and chunked LongBench v2 delivery with strict deterministic choice scoring. Report trigger coverage, overflow, unavailable grades and window budgets. Label external preflight cost assumptions explicitly.
+
 ## [0.8.0] - 2026-12-12
 
 ### Mixed public benchmark papers

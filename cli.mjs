@@ -46,6 +46,8 @@ const WORKER_FILE_MAP = {
   B12: 'b12.mjs',
   B13: 'b13.mjs',
   B14: 'b14.mjs',
+  B15: 'b15.mjs',
+  B16: 'b16.mjs',
 };
 
 function parseCli(argv = process.argv.slice(2)) {
@@ -93,6 +95,9 @@ Usage:
   node cli.mjs series --run-dirs <dir,dir,...> [--out-dir <dir>]
   node cli.mjs run --sampling random --seeds <csv> --repeats <n> --out-dir <dir> [--environment-file <file>] [--dry-run]
   node cli.mjs audit-dataset|split [--cache-dir <dir>] [--history-dir <dir>] [--benchmarks <csv>] [--seed <n>] [--out-dir <dir>]
+  node cli.mjs audit-source --list
+  node cli.mjs prepare-source --source contextbench|longbench-v2 --cache-dir <root> [--dry-run]
+  node cli.mjs audit-source --source contextbench|longbench-v2 --source-dir <snapshot> [--out-dir <dir>] [--lang zh]
   node cli.mjs run --split <split.json> --partition development|validation|holdout --benchmarks <csv> [--dry-run]
   node cli.mjs paper --split <split.json> --partition <name> --size <n> [--board fixed|rolling] [--round <n>] [--exclude-paper <fixed.json>] [--seed <n>] [--categories <csv>] [--benchmarks <csv>] [--out-dir <dir>]
   node cli.mjs run --paper <paper.json> --split <split.json> [--profile <name>] [--dry-run]
@@ -145,6 +150,7 @@ Sampling & Datasets:
   --limit <int>                      Max tasks per benchmark
   --bench-limits <csv>               Per-benchmark task count overrides (e.g. B01:6,B06:4; overrides --limit)
   --tasks <csv>                      Explicit task IDs for --sampling custom
+  --document-mode replay|native      B16 only. Replay the original in chunks or send one full document
   --cache-dir <dir>                  Dataset/venv cache directory (default: .cache)
   --out-dir <dir>                    Run output directory (default: runs/run-<ts>)
   --host-modules <dir>               Optional path to DSH node_modules (required only for dsh-basic / dsh-plugin)`);
@@ -155,6 +161,11 @@ function readCachedPoolIds(benchId, runConfig, manifest, files, indexSession) {
   if (benchId === 'B04') return ['cb-session-engine', 'cb-session-storage'];
 
   const spec = DATASET_CANDIDATES[benchId];
+  if (spec?.source) {
+    const entry = runConfig.externalSources[benchId];
+    files.push(entry.index,...entry.files);
+    return entry.ids;
+  }
   if (spec) {
     const roots = [path.join(runConfig.cacheDir, 'datasets'), runConfig.cacheDir];
     for (const rel of spec.files) {
@@ -297,6 +308,16 @@ function buildSamplingAndJobs(runConfig, manifest, indexSession) {
       limit: null, materialGroups: split.materialGroups, sourceSha256: split.sha256 });
     if (runConfig.paperIdentity) meta.paperChecksum = runConfig.paperIdentity.checksum;
     samplingMap[bid] = meta;
+    if (runConfig.externalSources?.[bid]) {
+      const entry = runConfig.externalSources[bid];
+      if (!taskIds.length || taskIds.some(id => !entry.ids.includes(id))) {
+        throw new Error('EXTERNAL_SELECTION: select original IDs via a paper, partition, --sampling custom --tasks or --sampling random --limit.');
+      }
+      meta.sourceSha256 = DATASET_CANDIDATES[bid].indexSha256;
+      meta.sourceRevision = entry.revision;
+      meta.materialGroups ??= Object.fromEntries(taskIds.map(id => [id,entry.groups[id]]));
+      meta.taskSizes = taskIds.map(id => entry.sizes[id]);
+    }
     if (runConfig.datasetIndexes[bid]) {
       const ids = taskIds.flatMap(id => parseChainTaskId(id).subTaskIds);
       runConfig.datasetIndexes[bid] = selectIndexRows(runConfig.datasetIndexes[bid], ids);
@@ -341,6 +362,10 @@ async function cmdRun(flags, paper = null) {
   };
   const manifest = loadCuratedManifest();
   const runConfig = resolveBenchmarkConfig(flags, manifest, paper);
+  if (runConfig.benchmarks.some(b => DATASET_CANDIDATES[b]?.source)) {
+    const { configureExternal } = await import('./lib/external-sources.mjs');
+    configureExternal(runConfig,flags);
+  } else if (flags['document-mode'] != null) throw new Error('--document-mode requires B16.');
   if (flags['environment-file']) runConfig.environmentSha256 = fileDigest(flags['environment-file']);
   if (flags.split || flags.partition || paper) {
     const { attachSplit } = await import('./lib/holdout.mjs');
@@ -707,7 +732,15 @@ async function main() {
     printHelp();
     return;
   }
-  if (['analyze', 'stability', 'compare', 'audit-dataset', 'split', 'paper', 'series'].includes(command)) {
+  if (command === 'prepare-source') {
+    const { prepareSource } = await import('./lib/external-sources.mjs');
+    console.log(JSON.stringify(prepareSource(flags),null,2));
+    return;
+  }
+  if (command !== 'audit-source' && (flags.source != null || flags['source-dir'] != null)) {
+    throw new Error('Use audit-source only for snapshot inspection. Run external tasks with --benchmarks B15 or B16.');
+  }
+  if (['analyze', 'stability', 'compare', 'audit-dataset', 'audit-source', 'split', 'paper', 'series'].includes(command)) {
     const { studyCommand } = await import('./lib/study-cli.mjs');
     return studyCommand(command, flags);
   }

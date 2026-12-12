@@ -486,6 +486,22 @@
         "source": "https://huggingface.co/datasets/ai-hyz/MemoryAgentBench",
         "license": "Apache-2.0"
       }
+    },
+    "B15": {
+      "name": "ContextBench v0.1 (stream, adapted)",
+      "origin": "official-adapted",
+      "adaptationNote": "Host snapshots and upstream v0.1 grading. ACB chat delivery and window controls. No Harbor certification.",
+      "optIn": true, "contextWindow": 32768, "thresholdRatio": 0.8, "retainRatio": 0.1,
+      "curatedTaskIds": [],
+      "dataset": { "source": "https://huggingface.co/datasets/context-language-model/ContextBench/tree/de5f575587888c341de301a28d3311ba7ad4770d", "license": "Apache-2.0" }
+    },
+    "B16": {
+      "name": "LongBench v2 (adapted)",
+      "origin": "official-adapted",
+      "adaptationNote": "Whole or chunked document, original question and four choices. Deterministic letter scoring.",
+      "optIn": true, "contextWindow": 32768, "thresholdRatio": 0.8, "retainRatio": 0.1,
+      "curatedTaskIds": [],
+      "dataset": { "source": "https://huggingface.co/datasets/zai-org/LongBench-v2/tree/2b48e494f2c7a2f0af81aae178e05c7e1dde0fe9", "license": "Apache-2.0" }
     }
   }
 }

@@ -819,13 +819,14 @@ export async function prepareDatasets({
     }
     selected = [...profSpec.benchmarks];
   } else {
-    selected = Object.keys(manifest.benchmarks);
+    selected = Object.keys(manifest.benchmarks).filter(b => !manifest.benchmarks[b].optIn);
   }
 
   const report = [];
   for (const bid of selected) {
     const meta = manifest.benchmarks[bid];
     if (!meta) throw new Error(`Unknown benchmark "${bid}".`);
+    if (meta.optIn) throw new Error('Use prepare-source with the pinned snapshot for ' + bid);
     const dl = DOWNLOAD_SPECS[bid];
     const ext = EXTERNAL_ENV_SPECS[bid];
     const profileOverrides = Object.values(manifest.profiles ?? {}).flatMap((p) =>
