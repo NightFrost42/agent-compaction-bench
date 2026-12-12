@@ -78,6 +78,8 @@
 
 用 `audit-source --list` 查看锁定文件。按[外部题库说明](GENERALIZATION.md)核对原件并用 `prepare-source` 建立本地索引。B15（ContextBench v0.1 操作流）和 B16（LongBench v2 四选一）可以显式选入混编卷。报告单列触发、超窗和判分证据。默认套件保持原题单，适配成绩仅供本环境对照。
 
+新运行在质量报告中并列展示回查调整倍率、每代第 1、3、5、10 轮净空、两次压缩之间的完整轮数。缓存读取折扣、每成功任务费用和工作进程资源单列。使用 `node cli.mjs replay-trace --input redacted.json --no-dsh --out-dir review/trace --lang zh` 在本机重放获准使用的脱敏轨迹。参见[轨迹格式和统计口径](DIAGNOSTICS.md)。
+
 0.7.1 新增题次、任务、题库和能力四种等权视图，标出排名翻转、并列变化及下降至少 20、50、80 个百分点的任务占比。`compare` 先按试次配对，再按任务平均。费用仍累计所有可归属的尝试。
 
 ### 如何解读新增诊断

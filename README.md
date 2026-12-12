@@ -78,6 +78,8 @@ Use [mixed papers](GENERALIZATION.md#mixed-papers) for fixed regressions or seed
 
 Use `audit-source --list` to locate pinned snapshots and [prepare the optional sources](GENERALIZATION.md) with `prepare-source`. Select B15 (ContextBench v0.1 streams) and B16 (LongBench v2 multiple choice) explicitly for mixed papers. Reports separate triggers, overflows and grading evidence. Default suites stay unchanged. Scores describe local adaptations.
 
+New runs show quality with recall-adjusted compression, headroom on turns 1, 3, 5 and 10 and complete intervals between compactions. Cache discounts, cost per success and worker resources are reported separately. Use `node cli.mjs replay-trace --input redacted.json --no-dsh --out-dir review/trace` for isolated local replay. See [trace format and metric definitions](DIAGNOSTICS.md).
+
 The 0.7.1 quality tables compare equal record, task, benchmark and capability weights. They flag pair reversals and show the share of paired tasks losing at least 20, 50 or 80 percentage points. `compare` pairs trials before averaging within a task. Spend still counts every attributable attempt.
 
 ### Reading the diagnostics

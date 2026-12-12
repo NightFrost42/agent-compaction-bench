@@ -87,6 +87,7 @@ Usage:
   node cli.mjs prepare [--profile <smoke|core|roleplay|long-100k|quick|b01-b10|b01-b14|full>] [--benchmarks <csv>] [--pull-docker] [--list] [--force] [--cache-dir <dir>]
   node cli.mjs run [options]
   node cli.mjs diagnose --input <body-free-observations.json>
+  node cli.mjs replay-trace --input <redacted.json> [--arms <csv>] [--config <file>] [--no-dsh | --host-modules <path>] [--idle-ms <n>] [--out-dir <dir>] [--lang zh] [--dry-run]
   node cli.mjs report --results-dir <dir> --out-dir <dir> [--ledger <billing.json>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs report --run-dir <dir> [--out-dir <dir>] [--weights <csv>] [--include-extra-arms] [--official-only] [--no-charts] [--lang <en|zh>]
   node cli.mjs replay --from <resultsDir> [--ledger <billing.json>] [--out <outDir>] [--weights <csv>] [--official-only] [--no-charts] [--lang <en|zh>]
@@ -743,6 +744,10 @@ async function main() {
   if (['analyze', 'stability', 'compare', 'audit-dataset', 'audit-source', 'split', 'paper', 'series'].includes(command)) {
     const { studyCommand } = await import('./lib/study-cli.mjs');
     return studyCommand(command, flags);
+  }
+  if (command === 'replay-trace') {
+    const { replayTrace } = await import('./lib/replay-trace.mjs');
+    return replayTrace(flags);
   }
   if (command === 'diagnose') {
     if (typeof flags.input !== 'string') throw new Error('diagnose requires --input <file>');

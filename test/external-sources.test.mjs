@@ -172,6 +172,12 @@ if (cache) test('pinned development tasks through the isolated workers and a loo
   assert.ok(sliding.details.steps.some(s => s.after > s.before));
   assert.ok(sliding.compactionSnapshots.some(s => s.beforeState.verbatimOps > s.afterState.verbatimOps));
   assert.ok(sliding.details.steps.every(s => s.sentFrames[0].currentVerbatim));
+  assert.equal(sliding.longSession.length,sliding.compactionSnapshots.length);
+  assert.equal(sliding.longSession.at(-1).endedBy,'observation-end');
+  assert.ok(sliding.longSession.slice(0,-1).every(g => g.endedBy === 'next-compaction'));
+  assert.ok(sliding.longSession.every(g => g.points[0].firstInputTokens == null));
+  assert.ok(sliding.turnLandmarks.every(m => m.preAction && m.preAction.requests < m.requests));
+  assert.ok(sliding.localResources.mount.ms >= 0);
   const long = await run('long','B15',pressure,['--window-scale','100k']);
   assert.ok(long.every(r => r.details.budgetMode === 'adapted' && r.details.delivered === 24));
   const doc = ['66ed3148821e116aacb1f2ce'];

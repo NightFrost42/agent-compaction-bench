@@ -2,6 +2,14 @@
 
 All notable changes to `agent-compaction-bench` are documented in this file.
 
+## [0.9.0] - 2026-12-12
+
+### Long-session diagnostics
+
+- Track post-compaction occupancy, headroom, history-tool payloads, trigger positions and completed intervals between compactions. Report task quality alongside instant and recall-adjusted estimates. Keep unfinished intervals separate.
+- Compare spend at the first aligned action boundary and over the same follow-up tasks. Reprice observed cache reads without a read discount and show spend per successful task with complete cost coverage.
+- Record worker, adapter mount, CPU and scratch usage. Add `replay-trace` for isolated, fixed-response replay of locally supplied redacted messages with no leaderboard scores.
+
 ## [0.8.1] - 2026-12-12
 
 ### Optional public benchmarks and verified grading

@@ -65,11 +65,12 @@ try {
         const before = getCompactionStats();
         const op = state.delivered;
         if (op !== steps.at(-1)?.op) operations.set(digest(state.pending),op);
+        const attempt = steps.at(-1)?.op === op ? steps.at(-1).attempt + 1 : 1;
         frames = [];
         let response;
         try {
           response = await runTurn({turnNum:steps.length+2,phaseName:'after-R'+(steps.length+1),
-            userText:state.pending,maxSteps:8,maxTokens:episodeBudget.outputLimit});
+            userText:state.pending,stepKey:[op,attempt],maxSteps:8,maxTokens:episodeBudget.outputLimit});
         } catch (err) {
           if (fault) throw fault;
           if (!wall) throw err;
@@ -78,7 +79,7 @@ try {
         if (wall && !steps.length && !frames.length) throw Object.assign(new Error('context_length_exceeded'),{code:'CONTEXT_LENGTH_EXCEEDED'});
         state = wall ? {stop:'budget_wall',rejectedTokens:state.rejectedTokens} : await request({kind:'post',reply:response.text ?? ''});
         const after = getCompactionStats();
-        steps.push({op,before:before.compactionCount,firstAction:response?.generationAtFirstAction ?? null,
+        steps.push({op,attempt,before:before.compactionCount,firstAction:response?.generationAtFirstAction ?? null,
           after:after.compactionCount,wireDrops:after.wireDropCount,sentFrames:frames,postTokens:state.tokens ?? null,
           rejectedTokens:state.rejectedTokens ?? null});
       }
